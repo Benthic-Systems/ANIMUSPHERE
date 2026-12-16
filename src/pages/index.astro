@@ -1,0 +1,69 @@
+---
+import Calculator from '../components/Calculator.svelte';
+import '../styles/global.css';
+
+const title = 'ANIMUSPHERE — unofficial FGO summon odds calculator (fan tool)';
+const description =
+  'Unofficial fan tool: estimate pulls and Saint Quartz needed for featured SSR copies in Fate/Grand Order, including its guaranteed summon. Unofficial, non-commercial fan project.';
+---
+
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>{title}</title>
+    <meta name="description" content={description} />
+    <meta property="og:title" content={title} />
+    <meta property="og:description" content={description} />
+    <meta property="og:type" content="website" />
+  </head>
+  <body>
+    <header>
+      <h1 class="display">ANIMUSPHERE</h1>
+      <p>Unofficial FGO summon odds calculator (fan tool)</p>
+    </header>
+
+    <main>
+      <!-- Fallback skeleton + noscript are static Astro-shell markup OUTSIDE the
+           client-only island (plan §7). The island removes the skeleton on mount. -->
+      <div data-shell-skeleton aria-hidden="true">
+        <div class="skeleton-line" style="width: 55%"></div>
+        <div class="skeleton-line" style="width: 80%"></div>
+        <div class="skeleton-line" style="width: 65%"></div>
+      </div>
+      <noscript>
+        <p>
+          ANIMUSPHERE is an unofficial FGO summon odds calculator (fan tool) and needs JavaScript
+          for its interactive calculator. No accounts or tracking are involved; your settings stay
+          in the page URL. Rates and guarantee rules are paraphrased summaries — verify them in
+          your in-game Summon Details, which differ by server, banner, and date.
+        </p>
+      </noscript>
+      <Calculator client:only="svelte" />
+    </main>
+
+    <footer>
+      <p>
+        ANIMUSPHERE is an unofficial, non-commercial fan project, not affiliated with or endorsed
+        by TYPE-MOON, Aniplex, Lasengle, or the FGO Project. “Fate/Grand Order” and related names
+        belong to their respective owners and are used only to describe the subject of this
+        calculator. No game images, logos, music, or scenario text are used here; all design and
+        code are original.
+      </p>
+      <p>
+        Privacy: This site itself uses no accounts, analytics, advertising, or tracking scripts,
+        and loads no third-party fonts or scripts. It is hosted on GitHub Pages. GitHub states
+        that a visitor’s IP address is logged and stored for security purposes, whether or not
+        you are signed in to GitHub. Your browser also sends the requested URL — including any
+        scenario parameters — to GitHub to load the page, so do not put private information in a
+        label: anyone with a shared link can see those parameters, and the URL may remain in your
+        browser history. GitHub’s general privacy statement describes additional
+        technical/website-usage data it may process for its services generally (such as request
+        dates/times, pages viewed, and device information) and cookies, but its Pages
+        documentation does not specify every field retained in Pages request logs. I do not
+        operate GitHub’s hosting infrastructure or receive its logs.
+      </p>
+    </footer>
+  </body>
+</html>

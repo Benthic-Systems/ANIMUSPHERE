@@ -1,0 +1,55 @@
+/* ANIMUSPHERE theme tokens (plan §6). One dark theme.
+   CI/test asserts >= 7:1 contrast for every token x surface pair actually rendered
+   (see src/lib/__tests__/theme.test.ts). Gold is accents/borders/large-bold only. */
+:root {
+  --bg: #0c1526;
+  --surface: #13203a;
+  --ink: #ede6d6;
+  --muted: #a8b2c6;
+  --gold: #d9b45b;
+  --focus: #ffd97a;
+  color-scheme: dark;
+}
+
+html {
+  background: var(--bg);
+  color: var(--ink);
+  /* Phase 0 scaffold faces: system stacks only, no third-party fonts (plan §1/§11).
+     Self-hosted variable sans + display serif arrive with the Phase 1 UI. */
+  font-family: system-ui, -apple-system, "Segoe UI", sans-serif;
+}
+
+body {
+  margin: 0;
+  background: var(--bg);
+  color: var(--ink);
+}
+
+h1, .display {
+  font-family: Georgia, "Times New Roman", serif;
+  letter-spacing: 0.02em;
+}
+
+:focus-visible {
+  outline: 3px solid var(--focus);
+  outline-offset: 2px;
+}
+
+/* Fallback skeleton lives in Astro-shell markup OUTSIDE the Svelte island
+   (plan §7): a never-mounted client-only component cannot render its own
+   no-JS fallback. Removed by the island on mount; final dimensions reserved. */
+[data-shell-skeleton] {
+  min-height: 320px;
+  border: 1px solid var(--gold);
+  border-radius: 12px;
+  background: var(--surface);
+  padding: 1rem;
+}
+
+[data-shell-skeleton] .skeleton-line {
+  height: 1em;
+  margin: 0.75em 0;
+  border-radius: 4px;
+  background: var(--muted);
+  opacity: 0.35;
+}

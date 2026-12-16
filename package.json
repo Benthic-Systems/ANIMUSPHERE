@@ -1,0 +1,34 @@
+{
+  "name": "animusphere",
+  "version": "0.0.1",
+  "description": "ANIMUSPHERE — unofficial FGO summon odds calculator (fan tool)",
+  "license": "MIT",
+  "type": "module",
+  "scripts": {
+    "dev": "astro dev",
+    "build": "astro build",
+    "preview": "astro preview",
+    "test": "vitest run",
+    "check": "astro check && svelte-check && tsc --noEmit"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/Benthic-Systems/ANIMUSPHERE.git"
+  },
+  "bugs": {
+    "url": "https://github.com/Benthic-Systems/ANIMUSPHERE/issues"
+  },
+  "homepage": "https://github.com/Benthic-Systems/ANIMUSPHERE#readme",
+  "dependencies": {
+    "@astrojs/svelte": "9.1.7",
+    "astro": "7.5.2",
+    "svelte": "5.61.1"
+  },
+  "devDependencies": {
+    "@astrojs/check": "0.9.12",
+    "@types/node": "26.6.12",
+    "svelte-check": "4.8.1",
+    "typescript": "6.0.3",
+    "vitest": "5.1.2"
+  }
+}
