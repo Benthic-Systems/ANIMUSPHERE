@@ -9,8 +9,9 @@ your in-game Summon Details, which differ by server, banner, and date.
 
 A static website that estimates pulls and Saint Quartz needed for additional copies of a
 featured SSR Servant, including the 330-summons Guaranteed Summon (pity) starting from your
-current banner counter. ANIMUSPHERE takes its name from a fictional magus family in
-Fate/Grand Order.
+current banner counter. ANIMUSPHERE takes its name from Fate/Grand Order's Animusphere
+family: Marisbury Animusphere, the story's main antagonist, and his daughter Olga
+Marie, its main heroine.
 
 ## Status
 
