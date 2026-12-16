@@ -3,18 +3,19 @@
   import HelpTip from './HelpTip.svelte';
   let {
     label,
+    labelPrefix = '',
     id,
     hint,
     help,
     helpAriaLabel,
     error,
     children,
-  }: { label: string; id: string; hint?: string; help?: string; helpAriaLabel?: string; error?: string; children: Snippet } = $props();
+  }: { label: string; labelPrefix?: string; id: string; hint?: string; help?: string; helpAriaLabel?: string; error?: string; children: Snippet } = $props();
 </script>
 
 <div class="field">
   <div class="field-label-row">
-    <label for={id}>{label}</label>
+    <label for={id}>{#if labelPrefix}<span class="visually-hidden">{labelPrefix}</span>{/if}{label}</label>
     {#if help}
       <HelpTip id={`${id}-help`} text={help} ariaLabel={helpAriaLabel ?? `Help for ${label}`} />
     {/if}

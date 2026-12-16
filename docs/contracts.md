@@ -29,8 +29,8 @@ If they disagree, the plan wins and this file gets fixed in the same change.
 - Svelte 5 island via `client:only="svelte"`. The island self-initializes from the URL
   codec on mount and owns every `replaceState` write (Phase 2): its debounced writer effect
   encodes only validated scenarios (Plan A, Plan B when comparing, plus any
-  further validated plans preserved verbatim beyond the two shown, so links are
-  never truncated or index-shifted on load),
+  further validated plans preserved (re-encoded canonical form) beyond the two
+  shown, so links are never truncated or index-shifted on load),
   equality-short-circuits via `urlSync`, preserves the fragment, leaves unhydratable
   or unshowable-extra links untouched until the first genuine edit, and re-hydrates
   on `popstate` only when the search differs from the last seen/written value. There
@@ -100,12 +100,21 @@ none of them):
   creation goes through `resetToNewScope` and never carries counters), one aligned
   stacked-delta table on mobile and desktop, mutually-exclusive labelling, and the
   two-series chart. A valid second scenario in a shared link promotes to editable
-  Plan B; plans beyond the shown two stay preserved verbatim in the link (disclosed,
-  and dropped only when the user explicitly stops comparing). Verified by unit tests
+  Plan B; plans beyond the shown two stay preserved in the link (disclosed, and
+  dropped only when the user explicitly stops comparing, or — when an invalid
+  second plan makes their index unrepresentable — disclosed on load and dropped
+  on first write). Verified by unit tests
   (compare anchors, manual-mode and guarantee-kind matrix, diff summary) and manual
   browser checks (enable/edit/reload/toggle-off, forced-320px table); the automated
   Playwright smoke (shared-link load -> compare -> chart) remains a named follow-up
-  gate, same as the Phase 1/2 harness gates above.
+  gate, same as the Phase 1/2 harness gates above. Post-audit fixes (Phase 3 swarm
+  re-audit + design review): `errorText` map-index bug, index-shift and copy-link
+  protection bypass, stale Plan B across popstate, both-carried sequential banner
+  reset, compared-model points derived from displayed percents, hypothetical
+  guarantee labelling, per-plan accessible names/shortfall/daily flags, k=0 compare
+  reachability, chart left-margin clip fix with a "You" wallet marker and labelled
+  lone series, sticky headline within the odds panel (the full two-column sticky
+  layout remains deferred), and plain-language/copy cleanup.
 - A seeded Monte-Carlo cross-check **is** in the suite from Phase 0 (`mc.test.ts`,
   deterministic PRNG, CDF tolerance max(0.5pp, 4·SE)).
 

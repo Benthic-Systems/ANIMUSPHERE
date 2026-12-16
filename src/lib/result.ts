@@ -16,6 +16,7 @@ export interface AssembledResult {
   expectedBreakdown: SpendBreakdown | null; // inverse at rounded expected pulls (null: manual/never)
   guaranteeBreakdown: SpendBreakdown | null; // inverse at the guarantee-row pull count (null: manual/no finite guarantee)
   forward: SpendBreakdown | null; // null in manualPulls mode (plan §3)
+  forwardCountedPulls: number; // counted pulls behind forwardCdf (single definition: wallet forward, or typed manual count)
   forwardCdf: number | null; // CDF at the forward/manual pull count, for the headline strip
   cdfSeries: readonly number[]; // engine CDF by pull count, for the chart (same evaluate() run)
   inverseByQuantile: { q: number; pulls: number | null; breakdown: SpendBreakdown | null }[];
@@ -86,8 +87,13 @@ export function buildResult(
       ? null
       : solveInverse(guaranteePulls, scenario.wallet, ruleset, scenario.counters.bonusProgress);
 
+  const forwardCountedPulls = manual
+    ? scenario.budget.source === 'manualPulls'
+      ? scenario.budget.manualPulls
+      : 0
+    : (forward?.countedObtained ?? 0);
   const forwardCdf = manual
-    ? evaluated.cdfAt(scenario.budget.source === 'manualPulls' ? scenario.budget.manualPulls : 0)
+    ? evaluated.cdfAt(forwardCountedPulls)
     : forward
       ? evaluated.cdfAt(forward.countedObtained)
       : null;
@@ -98,6 +104,7 @@ export function buildResult(
     additionalCopies: additionalCopiesOf(scenario),
     structural: evaluated.structural,
     expectedPulls: evaluated.expectedPulls,
+    forwardCountedPulls,
     forwardCdf,
     cdfSeries: evaluated.cdfSeries,
     quantiles: QUANTILES.map((q) => ({ q, pulls: evaluated.quantile(q) })),

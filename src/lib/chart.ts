@@ -5,7 +5,7 @@
 // never receives raw form strings. Multi-series from the start (Phase 3
 // comparison will pass two series); Phase 2 renders one.
 
-import { QUANTILE_LABELS } from './copy';
+import { formatPercent, QUANTILE_LABELS } from './copy';
 
 export interface ChartQuantile {
   q: number;
@@ -21,6 +21,8 @@ export interface ChartSeriesInput {
   guaranteeBasis: 'pity' | 'rate-one' | null;
   firstCopyPityGuaranteedAt: number | null;
   additionalCopies: number;
+  /** Counted pulls the person already has (the "you are here" point); null hides it. */
+  youPulls?: number | null;
 }
 
 export type ChartTail = 'certain' | 'asymptote' | 'never';
@@ -31,7 +33,7 @@ export interface ChartPoint {
 }
 
 export interface ChartMarker {
-  kind: 'quantile' | 'expected' | 'guarantee' | 'asymptote';
+  kind: 'quantile' | 'you' | 'guarantee' | 'asymptote';
   q?: number;
   pulls: number;
   cdf: number;
@@ -150,8 +152,16 @@ function buildSeries(input: ChartSeriesInput): ChartSeriesModel {
         markers.push({ kind: 'quantile', q, pulls: item.pulls, cdf: cdfAtPulls(item.pulls), shortLabel: `${Math.round(q * 100)}%` });
       }
     }
-    if (input.expectedPulls !== null) {
-      markers.push({ kind: 'expected', pulls: input.expectedPulls, cdf: cdfAtPulls(input.expectedPulls), shortLabel: 'Average' });
+    // The person's own point ("You: 110 pulls, 59%") ties the curve to their
+    // wallet; the Average stays table-only so in-chart labels stop piling up.
+    const youPulls = finitePulls(input.youPulls ?? null);
+    if (youPulls !== null) {
+      markers.push({
+        kind: 'you',
+        pulls: youPulls,
+        cdf: cdfAtPulls(youPulls),
+        shortLabel: `You: ${fmt(youPulls)} pulls, ${formatPercent(cdfAtPulls(youPulls), certainAt, youPulls)}`,
+      });
     }
     if (certainAt !== null) {
       markers.push({
@@ -235,9 +245,22 @@ function buildSeries(input: ChartSeriesInput): ChartSeriesModel {
   return { label, points, markers, certainAt, tail, xMax };
 }
 
-export function buildChartModel(inputs: readonly ChartSeriesInput[]): ChartModel {
+export function buildChartModel(
+  inputs: readonly ChartSeriesInput[],
+  opts?: { labelSeries?: boolean },
+): ChartModel {
   const clean = inputs.map(sanitizeInput);
   const series = clean.map(buildSeries);
+  // Compare mode always labels its series, even when only one plan has a
+  // curve to draw (the other already owns its copies): a lone line must
+  // never sit there anonymous.
+  const labelSeries = opts?.labelSeries === true || clean.length > 1;
+  if (labelSeries) {
+    series.forEach((s, i) => {
+      const prefix = `${clean[i].label ?? ''}: `;
+      s.markers = s.markers.map((m) => ({ ...m, shortLabel: `${prefix}${m.shortLabel}` }));
+    });
+  }
   const xMax = series.reduce((acc, s) => Math.max(acc, s.xMax), 0);
   const yTicks = [
     { y: 0, label: '0%' },
@@ -248,7 +271,7 @@ export function buildChartModel(inputs: readonly ChartSeriesInput[]): ChartModel
 
   const annotations: string[] = [];
   clean.forEach((input, i) => {
-    const prefix = clean.length > 1 ? `${input.label ?? ''}: ` : '';
+    const prefix = labelSeries ? `${input.label ?? ''}: ` : '';
     const model = series[i];
     if (input.additionalCopies === 0) {
       annotations.push(`${prefix}You already have these copies.`);
@@ -291,7 +314,9 @@ export function buildChartModel(inputs: readonly ChartSeriesInput[]): ChartModel
 
 const W = 640;
 const H = 360;
-const LEFT = 64;
+// Left margin must fit the widest axis label ("100%") at the phone-boosted
+// 38px label size (~84 units), end-anchored 10 units inside the axis.
+const LEFT = 96;
 const RIGHT = 20;
 const TOP = 24;
 const BOTTOM = 46;
@@ -348,7 +373,7 @@ export function renderChartSvg(model: ChartModel): string {
       let ty = cy < TOP + 34 ? cy + 30 : cy - 14;
       // Stack labels that land on the same spot (coincident markers) apart.
       let guard = 0;
-      while (placed.some((p) => Math.abs(p.x - tx) < 90 && Math.abs(p.y - ty) < 30) && guard++ < 6) ty += 30;
+      while (placed.some((p) => Math.abs(p.x - tx) < 130 && Math.abs(p.y - ty) < 34) && guard++ < 8) ty += 34;
       placed.push({ x: tx, y: ty });
       parts.push(
         `<text class="chart-marker-label" x="${c(tx)}" y="${c(ty)}" text-anchor="${anchor}">${escapeXmlText(m.shortLabel)}</text>`,

@@ -42,14 +42,14 @@ describe('buildComparison', () => {
     expect(m.rows.every((r) => r.deltaPulls === 0 && r.deltaSq === 0)).toBe(true);
     expect(m.lines).toContain('To reach 90%: both plans need the same SQ.');
     expect(m.lines).toContain('Plan A has 330 pulls: 100% chance. Plan B has 330 pulls: 100% chance.');
-    expect(m.lines).toContain('Plan B chance is the same as Plan A with your pulls.');
+    expect(m.lines).toContain('Plan B chance is the same as Plan A.');
   });
 
   it('manual-pulls side: SQ line explains SQ is not counted', () => {
     const b = makeScenario({ budget: { source: 'manualPulls', manualPulls: 200 } });
     const m = buildComparison(buildResult(np(1), NA), buildResult(b, NA));
     expect(m.rows.find((r) => r.q === 0.9)?.sqB).toBeNull();
-    expect(m.lines).toContain('SQ to reach 90% is not counted when you type pulls directly.');
+    expect(m.lines).toContain('SQ to reach 90% is not counted for a plan where you type your pulls.');
     // Pull quantiles still compare.
     expect(m.rows.find((r) => r.q === 0.9)?.deltaPulls).toBe(0);
   });
@@ -61,7 +61,8 @@ describe('buildComparison', () => {
     expect(m.guarantee.pullsB).toBe(330);
     expect(m.guarantee.deltaPulls).toBeNull();
     expect(m.guarantee.note).toBe('Only Plan B reaches a guarantee here.');
-    expect(m.lines).toContain('Only Plan B reaches a guarantee here.');
+    // The note lives on the guarantee row, never duplicated into the lines.
+    expect(m.lines).not.toContain('Only Plan B reaches a guarantee here.');
   });
 
   it('never plan (0% custom, no guarantee) vs normal plan', () => {
@@ -101,6 +102,67 @@ describe('buildComparison', () => {
     expect(m.guarantee.note).toContain('Plan A: Already owned. Plan B: Guaranteed copy.');
   });
 
+  it('points line is derived from the displayed percents', () => {
+    const a = makeScenario({ rate: { source: 'custom', valuePerPull: 0.01079 }, guaranteeMode: 'none' });
+    const b = makeScenario({ rate: { source: 'custom', valuePerPull: 0.01133 }, guaranteeMode: 'none' });
+    const m = buildComparison(buildResult(a, NA), buildResult(b, NA));
+    expect(m.lines).toContain('Plan A has 330 pulls: 97% chance. Plan B has 330 pulls: 98% chance.');
+    // 98 - 97 = 1 displayed point, singular, even though raw CDFs differ by ~0.46 points.
+    expect(m.lines).toContain('Plan B chance is 1 point higher than Plan A.');
+  });
+
+  it('structural 100% vs >99.9% never claims "same chance"', () => {
+    const b = makeScenario({ rate: { source: 'custom', valuePerPull: 0.01605 }, guaranteeMode: 'none' });
+    const m = buildComparison(buildResult(np(1), NA), buildResult(b, NA));
+    expect(m.lines.some((l) => l.includes('>99.9%'))).toBe(true);
+    expect(m.lines).toContain('Plan A gets the copies for sure at that many pulls. Plan B does not.');
+    expect(m.lines.some((l) => l.includes('same as Plan A'))).toBe(false);
+  });
+
+  it('already-owned chance line does not attribute 100% to a pull count', () => {
+    const a = makeScenario({ target: { kind: 'ssr-servant', currentNP: 1, targetNP: 1 } });
+    const m = buildComparison(buildResult(a, NA), buildResult(np(1), NA));
+    expect(m.lines[0]).toContain('Plan A: you already have the copies.');
+  });
+
+  it('manual pulls plus never-reaches-90% still reports the never plan', () => {
+    const a = makeScenario({ budget: { source: 'manualPulls', manualPulls: 200 } });
+    const b = makeScenario({ rate: { source: 'custom', valuePerPull: 0 }, guaranteeMode: 'none' });
+    const m = buildComparison(buildResult(a, NA), buildResult(b, NA));
+    expect(m.lines).toContain('Plan B never reaches 90% here.');
+  });
+
+  it('hypothetical guarantee is labelled pretend, never a real guarantee', () => {
+    const b = makeScenario({ rate: { source: 'custom', valuePerPull: 0.016 }, guaranteeMode: 'specific', customGuaranteeOptIn: true });
+    const m = buildComparison(buildResult(np(1), NA), buildResult(b, NA));
+    expect(m.guarantee.labelB).toBe('Pretend guaranteed copy');
+    expect(m.guarantee.note).toBe('Plan B guaranteed copy is pretend (your own chance).');
+  });
+
+  it('sure-thing (rate-one) vs pity guarantee: same scope, delta computed, no kind note', () => {
+    const a = makeScenario({ rate: { source: 'custom', valuePerPull: 1 }, guaranteeMode: 'none' });
+    const m = buildComparison(buildResult(a, NA), buildResult(np(1), NA));
+    expect(m.guarantee.labelA).toBe('Sure thing (every pull works)');
+    expect(m.guarantee.deltaPulls).toBe(329);
+    expect(m.guarantee.note).toBeNull();
+  });
+
+  it('no guarantee in either plan gets an explicit note', () => {
+    const a = makeScenario({ guaranteeMode: 'none' });
+    const m = buildComparison(buildResult(a, NA), buildResult(a, NA));
+    expect(m.guarantee.note).toBe('No guaranteed copy in either plan.');
+    expect(m.guarantee.deltaPulls).toBeNull();
+  });
+
+  it('expected delta is the difference of the rounded displayed values', () => {
+    const b = makeScenario({ target: { kind: 'ssr-servant', currentNP: 2, targetNP: 5 } });
+    const m = buildComparison(buildResult(np(1), NA), buildResult(b, NA));
+    expect(m.expected.pullsA).toBe(116);
+    expect(m.expected.pullsB).toBe(349);
+    // 349 - 116 = 233 displayed; round(rawB - rawA) would be 232.
+    expect(m.expected.deltaPulls).toBe(233);
+  });
+
   it('already-owned vs already-owned: no guarantee delta', () => {
     const a = makeScenario({ target: { kind: 'ssr-servant', currentNP: 2, targetNP: 2 } });
     const m = buildComparison(buildResult(a, NA), buildResult(a, NA));
@@ -117,9 +179,30 @@ describe('summarizeDifferences', () => {
 
   it('new-banner zero counters get their own plain line', () => {
     const a = makeScenario({ counters: { pityDone: 187, bonusProgress: 4, guaranteeUsed: false } });
+    const b = makeScenario({ kind: 'newLineup', counters: { pityDone: 0, bonusProgress: 0, guaranteeUsed: false } });
+    expect(summarizeDifferences(a, b)).toContain('Counts start at zero in Plan B (new banner)');
+    expect(summarizeDifferences(a, b)).toContain('Free pull progress: Plan A 4, Plan B 0');
+  });
+
+  it('zero pulls done without a fresh scope is not called a new banner', () => {
+    const a = makeScenario({ counters: { pityDone: 187, bonusProgress: 0, guaranteeUsed: false } });
     const b = makeScenario({ counters: { pityDone: 0, bonusProgress: 0, guaranteeUsed: false } });
-    expect(summarizeDifferences(a, b)).toContain('counts start at zero (new banner)');
-    expect(summarizeDifferences(a, b)).toContain('free pull progress is 0, not 4');
+    const lines = summarizeDifferences(a, b);
+    expect(lines).toContain('Pulls done: Plan A 187, Plan B 0');
+    expect(lines.some((l) => l.includes('new banner'))).toBe(false);
+  });
+
+  it('guaranteeUsed, manual pulls, and paid stones get their own lines', () => {
+    const a = makeScenario({ budget: { source: 'manualPulls', manualPulls: 100 } });
+    const b = makeScenario({
+      budget: { source: 'manualPulls', manualPulls: 200 },
+      counters: { pityDone: 0, bonusProgress: 0, guaranteeUsed: true },
+      wallet: { sq: 900, tickets: 0, plannedDailyPulls: 0, paidSq: 100 },
+    });
+    const lines = summarizeDifferences(a, b);
+    expect(lines).toContain('Guaranteed copy already used: Plan A no, Plan B yes');
+    expect(lines).toContain('Pulls you can spend: Plan A 100, Plan B 200');
+    expect(lines).toContain('Paid stones you have: Plan A not set, Plan B 100');
   });
 
   it('field groups are labelled with values', () => {
@@ -130,9 +213,9 @@ describe('summarizeDifferences', () => {
       wallet: { sq: 100, tickets: 0, plannedDailyPulls: 0 },
     });
     const lines = summarizeDifferences(a, b);
-    expect(lines).toContain('server differs');
-    expect(lines).toContain('copies differ');
-    expect(lines).toContain('Saint Quartz you have is 100, not 900');
+    expect(lines).toContain('Server: Plan A is North America, Plan B is Japan');
+    expect(lines).toContain('Copies you want: Plan A 1, Plan B 5');
+    expect(lines).toContain('Saint Quartz you have: Plan A 900, Plan B 100');
   });
 });
 

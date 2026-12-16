@@ -91,7 +91,10 @@ export function assumptionLines(
   ruleset: Ruleset,
 ): string[] {
   return tokens.map((token) => {
-    if (token.startsWith('ruleset:')) return `Server rules: ${token.slice('ruleset:'.length)}`;
+    if (token.startsWith('ruleset:')) {
+      const id = token.slice('ruleset:'.length);
+      return id.startsWith('na-') ? 'North America server rules' : id.startsWith('jp-') ? 'Japan server rules' : 'Server rules';
+    }
     if (token.startsWith('verified-as-of:')) return `Rules checked on ${token.slice('verified-as-of:'.length)}`;
     if (token.startsWith('rate:preset:solo-ssr:')) return 'Chance: the normal featured chance';
     if (token.startsWith('rate:custom:')) {
@@ -149,7 +152,7 @@ export function buildShareText(result: {
     'ANIMUSPHERE',
     '',
     `Target: ${result.additionalCopies} additional ${result.additionalCopies === 1 ? 'copy' : 'copies'} (NP${result.scenario.target.currentNP} → NP${result.scenario.target.targetNP}${extra > 0 ? `, +${extra} beyond NP5` : ''}), pity ${result.scenario.counters.pityDone}, bonus progress ${result.scenario.counters.bonusProgress}.`,
-    `Ruleset: ${result.ruleset.id} (verified as of ${result.ruleset.verifiedAsOf}).`,
+    `Rules checked on ${result.ruleset.verifiedAsOf}.`,
     '',
   ];
   for (const item of result.inverseByQuantile) {
@@ -162,7 +165,9 @@ export function buildShareText(result: {
     lines.push(`Average: ${fmtInt(result.expectedPulls)} pulls${expSq} (average over many games, not a typical banner).`);
   }
   const gSq = result.guaranteeBreakdown ? ` (${fmtInt(result.guaranteeBreakdown.sqSpent)} SQ)` : '';
-  if (result.structural.certainAt !== null) {
+  if (result.structural.certainAt !== null && result.structural.guaranteeBasis === 'rate-one') {
+    lines.push(`Sure thing (every pull works): by ${fmtInt(result.structural.certainAt)} pulls${gSq}.`);
+  } else if (result.structural.certainAt !== null) {
     lines.push(`Guaranteed copy: by ${fmtInt(result.structural.certainAt)} pulls${gSq}.`);
   } else if (result.structural.firstCopyPityGuaranteedAt !== null) {
     lines.push(`First copy guaranteed at ${fmtInt(result.structural.firstCopyPityGuaranteedAt)} pulls${gSq}. Later copies have no end guarantee.`);

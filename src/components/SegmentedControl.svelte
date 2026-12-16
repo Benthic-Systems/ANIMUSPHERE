@@ -1,12 +1,15 @@
 <script lang="ts">
   let {
     label,
+    labelPrefix = '',
     id,
     options,
     value,
     onChange,
   }: {
     label: string;
+    /** Screen-reader-only prefix (e.g. "Plan B: ") so mirrored Plan B groups never share Plan A's accessible name. */
+    labelPrefix?: string;
     id: string;
     options: { value: string; label: string }[];
     value: string;
@@ -31,7 +34,7 @@
 </script>
 
 <div class="field">
-  <span class="stepper-label" id={`${id}-label`}>{label}</span>
+  <span class="stepper-label" id={`${id}-label`}>{#if labelPrefix}<span class="visually-hidden">{labelPrefix}</span>{/if}{label}</span>
   <div class="segmented" role="radiogroup" tabindex={-1} aria-labelledby={`${id}-label`} onkeydown={onKeydown}>
     {#each options as opt (opt.value)}
       <button

@@ -32,7 +32,6 @@
   import HeadlineStrip from './HeadlineStrip.svelte';
   import Disclosure from './Disclosure.svelte';
   import AssumptionList from './AssumptionList.svelte';
-  import Badge from './Badge.svelte';
   import FooterNote from './FooterNote.svelte';
 
   // Phase 1 core calculator (plan §9). Thin view over pure lib/: every number on
@@ -77,14 +76,13 @@
   // True when the on-screen plan came from a shared link (even a canonical
   // one with no notices), so the banner always offers Keep / Start fresh.
   let importedFromLink = $state(false);
-  // True only when the banner belongs to a successfully imported carried
-  // plan; failed imports keep the old plan on screen but must not inherit
-  // its carried-exception wording.
-  let bannerIsCarried = $state(false);
-  // Which shown plan the carried banner's Reset acts on (per-plan reset).
-  let bannerResetTarget = $state<'A' | 'B' | null>(null);
+  // Shown plans whose imported counts claim a carry-over from an earlier
+  // banner, in reset order (A before B). The banner names its target plan
+  // and resets sequentially; empty means no carried claim is on screen.
+  let carriedTargets = $state<('A' | 'B')[]>([]);
   let copied = $state(false);
   let linkCopied = $state(false);
+  let newBannerNoticeB = $state('');
   let liveText = $state('');
   // Gates URL write-back until the mount hydrate has run (Phase 2 sync).
   let hydrated = $state(false);
@@ -450,7 +448,11 @@
   });
 
   $effect(() => {
-    const text = compareMode && compareModel ? `${stripText} ${compareModel.lines.join(' ')}` : stripText;
+    const parts: string[] = [];
+    if (stripText) parts.push(stripText);
+    if (compareMode && stripTextB) parts.push(`Plan B: ${stripTextB}`);
+    if (compareMode && compareModel) parts.push(compareModel.lines.join(' '));
+    const text = parts.join(' ');
     const handle = setTimeout(() => {
       liveText = text;
     }, 600);
@@ -466,6 +468,12 @@
     if (!a || !b) return [];
     return summarizeDifferences(a, b);
   });
+  // While either plan is mid-edit the diff chips cannot be computed; say so
+  // instead of silently dropping all orientation.
+  const bNotReady = $derived(
+    compareMode && (!computed.validation.scenario || !computedB.validation.scenario),
+  );
+  const linkCopyReady = $derived(writerArray() !== null);
 
   const compareModel = $derived.by(() => {
     if (!compareMode || !computed.result || !computedB.result) return null;
@@ -487,6 +495,7 @@
         guaranteeBasis: r.structural.guaranteeBasis,
         firstCopyPityGuaranteedAt: r.structural.firstCopyPityGuaranteedAt,
         additionalCopies: r.additionalCopies,
+        youPulls: r.forwardCountedPulls,
       });
     }
     const rb = computedB.result;
@@ -500,10 +509,11 @@
         guaranteeBasis: rb.structural.guaranteeBasis,
         firstCopyPityGuaranteedAt: rb.structural.firstCopyPityGuaranteedAt,
         additionalCopies: rb.additionalCopies,
+        youPulls: rb.forwardCountedPulls,
       });
     }
     if (inputs.length === 0) return null;
-    return buildChartModel(inputs);
+    return buildChartModel(inputs, { labelSeries: compareMode });
   });
   const chartSvg = $derived(chartModel ? renderChartSvg(chartModel) : '');
 
@@ -671,10 +681,25 @@
    * action that locks counters; merely comparing never carries pity.
    */
   function startBAsNewBanner() {
-    const snapshot = computedB.validation.scenario ?? buildScenarioInputB();
+    const snapshot = computedB.validation.scenario;
+    if (!snapshot) {
+      newBannerNoticeB = 'Fix the Plan B entries above first.';
+      return;
+    }
+    newBannerNoticeB = '';
     const r = resetToNewScope(snapshot, { mintId: () => globalThis.crypto.randomUUID() });
-    if (!r.ok) return;
+    if (!r.ok) {
+      newBannerNoticeB = 'Could not reset the counters. Please try again.';
+      return;
+    }
     hydrateSecond({ ...r.scenario, kind: 'newLineup' });
+    if (carriedTargets.includes('B')) {
+      carriedTargets = carriedTargets.filter((t) => t !== 'B');
+      if (carriedTargets.length === 0) {
+        importNotices = [];
+        importBannerDismissed = true;
+      }
+    }
   }
   /** Stop comparing. Extra plans beyond the shown two drop with B, disclosed in the UI. */
   function stopCompare() {
@@ -792,16 +817,23 @@
     if (!r) return [];
     const labels = QUANTILE_LABELS;
     const ticketTotal = parseIntStrict(ticketsStr);
-    const subtextsFor = (b: { ticketsUsed: number; dailyAssumesPaidSq: boolean } | null): string | undefined => {
+    const walletSqNow = budgetMode === 'wallet' ? parseIntStrict(sqStr) : NaN;
+    const shortPart = (sqSpent: number): string | undefined =>
+      Number.isFinite(walletSqNow) && sqSpent > walletSqNow
+        ? `you have ${fmt(walletSqNow)} SQ, short by ${fmt(sqSpent - walletSqNow)} SQ`
+        : undefined;
+    const subtextsFor = (b: { ticketsUsed: number; dailyAssumesPaidSq: boolean; sqSpent: number } | null): string | undefined => {
       if (!b) return undefined;
       const parts: string[] = [];
       if (b.ticketsUsed > 0 && Number.isFinite(ticketTotal) && b.ticketsUsed < ticketTotal) {
         parts.push(`uses ${fmt(b.ticketsUsed)} of your ${fmt(ticketTotal)} tickets`);
       }
       if (b.dailyAssumesPaidSq) parts.push('incl. assumed Paid SQ');
+      const short = shortPart(b.sqSpent);
+      if (short) parts.push(short);
       return parts.length > 0 ? parts.join(' · ') : undefined;
     };
-    const rows: Row[] = r.inverseByQuantile.map((item) => {
+    let rows: Row[] = r.inverseByQuantile.map((item) => {
       const b = item.breakdown;
       return {
         label: labels[item.q] ?? `${item.q * 100}%`,
@@ -810,26 +842,57 @@
         subtext: subtextsFor(b),
       };
     });
+    // Merge duplicate rows at the guarantee cliff: when a confidence level
+    // already needs the guaranteed-copy pull count, one "95% or higher" row
+    // (the guaranteed copy) replaces the identical rows below it.
+    let mergedGuarantee = false;
+    const st0 = r.structural;
+    if (st0.certainAt !== null && (st0.guaranteeBasis === 'pity' || st0.guaranteeBasis === 'rate-one')) {
+      const dupIdx = r.inverseByQuantile
+        .map((item, i) => (item.pulls === st0.certainAt ? i : -1))
+        .filter((i) => i >= 0);
+      if (dupIdx.length > 0) {
+        const first = dupIdx[0];
+        const firstItem = r.inverseByQuantile[first];
+        const baseLabel = (labels[firstItem.q] ?? `${firstItem.q * 100}%`).replace(/ \(.*\)$/, '');
+        const basisWord = st0.guaranteeBasis === 'pity' ? 'the guaranteed copy' : 'every pull works';
+        const mergedSub = [subtextsFor(firstItem.breakdown), basisWord].filter(Boolean).join(' · ');
+        const merged: Row = {
+          label: `${baseLabel} or higher`,
+          pulls: fmt(st0.certainAt),
+          sq: firstItem.breakdown === null ? '-' : `${fmt(firstItem.breakdown.sqSpent)} SQ`,
+          subtext: mergedSub,
+          kind: 'guarantee',
+        };
+        rows = rows.filter((_, i) => !dupIdx.includes(i));
+        rows.splice(first, 0, merged);
+        mergedGuarantee = true;
+      }
+    }
     const expDaily = r.expectedBreakdown?.dailyAssumesPaidSq ? ' · incl. assumed Paid SQ' : '';
+    const expShort = r.expectedBreakdown ? shortPart(r.expectedBreakdown.sqSpent) : undefined;
     rows.push({
       label: 'Average',
       pulls: r.expectedPulls === null ? '-' : fmt(r.expectedPulls),
       sq: r.expectedBreakdown === null ? '-' : `${fmt(r.expectedBreakdown.sqSpent)} SQ`,
-      subtext: `Average over many games. Not a typical banner.${expDaily}`,
+      subtext: `Average over many games. Not a typical banner.${expDaily}${expShort ? ` · ${expShort}` : ''}`,
       kind: 'expected',
     });
     const st = r.structural;
     const gSq = r.guaranteeBreakdown === null ? '-' : `${fmt(r.guaranteeBreakdown.sqSpent)} SQ`;
-    if (st.certainAt !== null && st.guaranteeBasis === 'pity') {
-      rows.push({ label: 'Guaranteed copy', pulls: fmt(st.certainAt), sq: gSq, kind: 'guarantee' });
+    const gShort = r.guaranteeBreakdown ? shortPart(r.guaranteeBreakdown.sqSpent) : undefined;
+    if (mergedGuarantee) {
+      // merged into the confidence rows above
+    } else if (st.certainAt !== null && st.guaranteeBasis === 'pity') {
+      rows.push({ label: 'Guaranteed copy', pulls: fmt(st.certainAt), sq: gSq, subtext: gShort, kind: 'guarantee' });
     } else if (st.certainAt !== null && st.guaranteeBasis === 'rate-one') {
-      rows.push({ label: 'Sure thing (every pull works)', pulls: fmt(st.certainAt), sq: gSq, kind: 'guarantee' });
+      rows.push({ label: 'Sure thing (every pull works)', pulls: fmt(st.certainAt), sq: gSq, subtext: gShort, kind: 'guarantee' });
     } else if (st.firstCopyPityGuaranteedAt !== null) {
       rows.push({
         label: 'First copy guaranteed',
         pulls: fmt(st.firstCopyPityGuaranteedAt),
         sq: gSq,
-        subtext: `Later copies: no end guarantee${r.guaranteeBreakdown?.dailyAssumesPaidSq ? ' · may need Paid SQ' : ''}`,
+        subtext: `Later copies: no end guarantee${r.guaranteeBreakdown?.dailyAssumesPaidSq ? ' · may need Paid SQ' : ''}${gShort ? ` · ${gShort}` : ''}`,
         kind: 'guarantee',
       });
     } else {
@@ -838,7 +901,7 @@
     return rows;
   });
 
-  const sqHeader = 'SQ still needed';
+  const sqHeader = 'SQ needed';
 
   const assumptionDisplayLines = $derived(
     computed.result ? assumptionLines(computed.result.assumptionsApplied, ruleset) : [],
@@ -846,26 +909,18 @@
   const assumptionDisplayLinesB = $derived(
     compareMode && computedB.result ? assumptionLines(computedB.result.assumptionsApplied, rulesetB) : [],
   );
+  const guaranteeHeader = $derived.by(() => {
+    const g = compareModel?.guarantee;
+    if (!g) return 'Guaranteed copy';
+    if (g.labelA === 'Already owned' && g.labelB === 'Already owned') return 'Copies already owned';
+    const hasGuarantee = (l: string): boolean => l.toLowerCase().includes('guarantee') || l.startsWith('Sure thing');
+    return hasGuarantee(g.labelA) || hasGuarantee(g.labelB) ? 'Guaranteed copy' : 'Guarantee';
+  });
   const bAssumptionsDiffer = $derived(
     compareMode &&
       computedB.result !== null &&
       JSON.stringify(assumptionDisplayLinesB) !== JSON.stringify(assumptionDisplayLines),
   );
-
-  const shortfallText = $derived.by(() => {
-    const r = computed.result;
-    if (!r || budgetMode !== 'wallet') return null;
-    const walletSq = parseIntStrict(sqStr);
-    if (!Number.isFinite(walletSq)) return null;
-    const labels: Record<number, string> = { 0.5: '50%', 0.75: '75%', 0.9: '90%', 0.95: '95%', 0.99: '99%' };
-    const unaffordable: string[] = [];
-    for (const item of r.inverseByQuantile) {
-      if (item.breakdown && item.breakdown.sqSpent > walletSq) unaffordable.push(labels[item.q] ?? `${item.q * 100}%`);
-    }
-    if (r.guaranteeBreakdown && r.guaranteeBreakdown.sqSpent > walletSq) unaffordable.push('the guarantee');
-    if (unaffordable.length === 0) return null;
-    return `Your SQ (${fmt(walletSq)}) is not enough for: ${unaffordable.join(', ')}.`;
-  });
 
   const anyDailyAssumed = $derived.by(() => {
     const r = computed.result;
@@ -887,6 +942,22 @@
       ...r.inverseByQuantile.map((x) => x.breakdown),
     ].some((b) => (b?.dailyPullsUsed ?? 0) > 0);
   });
+  const dailyFlagsOf = (r: NonNullable<typeof computed.result> | null) =>
+    r === null
+      ? { assumed: false, used: false }
+      : {
+          assumed: [r.forward, r.expectedBreakdown, r.guaranteeBreakdown, ...r.inverseByQuantile.map((x) => x.breakdown)].some(
+            (b) => b?.dailyAssumesPaidSq,
+          ),
+          used: [r.forward, r.expectedBreakdown, r.guaranteeBreakdown, ...r.inverseByQuantile.map((x) => x.breakdown)].some(
+            (b) => (b?.dailyPullsUsed ?? 0) > 0,
+          ),
+        };
+  const dailyFlagsB = $derived(dailyFlagsOf(computedB.result));
+  const walletSqA = $derived(budgetMode === 'wallet' ? parseIntStrict(sqStr) : NaN);
+  const walletSqB = $derived(budgetModeB === 'wallet' ? parseIntStrict(sqStrB) : NaN);
+  const shortBy = (sq: number | null, walletSq: number): string | null =>
+    sq !== null && Number.isFinite(walletSq) && sq > walletSq ? `short by ${fmt(sq - walletSq)} SQ` : null;
 
   async function copyText(text: string): Promise<boolean> {
     try {
@@ -913,6 +984,11 @@
     let text = buildShareText(r);
     if (compareMode && compareModel) {
       text += `\n\nComparison (Plan B minus Plan A):\n${compareModel.lines.map((l) => `- ${l}`).join('\n')}`;
+      if (compareModel.guarantee.note) text += `\n- ${compareModel.guarantee.note}`;
+      const rb = computedB.result;
+      if (rb && rb.scenario.rate.source === 'custom') {
+        text += `\n\nPlan B: ${customModeWarning(rb.scenario.customGuaranteeOptIn === true)}`;
+      }
     }
     if (await copyText(text)) {
       copied = true;
@@ -931,7 +1007,12 @@
     if (!all) return;
     let linkUrl: string;
     try {
-      linkUrl = urlWithScenarios(window.location.href, all);
+      // Protected import untouched so far: copy the incoming URL verbatim,
+      // never a rebuilt (possibly truncated/shifted) encoding of it.
+      linkUrl =
+        protectedQuery !== null && safeGuardedQuery(all) === null
+          ? window.location.href
+          : urlWithScenarios(window.location.href, all);
     } catch {
       return;
     }
@@ -994,9 +1075,9 @@
     lastSeenSearch = window.location.search;
     if (window.location.search.length === 0) {
       importedFromLink = false;
-      bannerIsCarried = false;
-      bannerResetTarget = null;
+      carriedTargets = [];
       compareMode = false;
+      bInitialized = false;
       importNotices = [];
       importBannerDismissed = true;
       preservedExtras = [];
@@ -1009,8 +1090,7 @@
     importNotices = [...notices];
     importBannerDismissed = false;
     importedFromLink = true; // any non-empty query counts as an opened link (incl. n=0)
-    bannerIsCarried = false;
-    bannerResetTarget = null;
+    carriedTargets = [];
     preservedExtras = [];
     if (scenarios.length === 0) {
       // Unhydratable link (unknown version/count): show the notices, keep the
@@ -1032,13 +1112,13 @@
     }
     const v = validateScenario(raw, rs);
     if (!(v.ok && v.scenario)) {
-      importNotices.push(...v.errors.map(errorText));
+      importNotices.push(...v.errors.map((c) => errorText(c)));
       protectUrlWithCurrentPlan();
       if (threshold > 0 && remainingStr === '') remainingStr = String(threshold);
       return false;
     }
     hydrate(v.scenario);
-    bannerIsCarried = v.scenario.scope.transition === 'carried-exception';
+    const aCarried = v.scenario.scope.transition === 'carried-exception';
     importNotices.push(...v.notices);
     // Plan B promotion (Phase 3): a valid second scenario becomes editable
     // Plan B verbatim (accrued counters kept); anything beyond it stays
@@ -1047,6 +1127,7 @@
     let secondValid: Scenario | null = null;
     const validatedRest: Scenario[] = [];
     let extrasFailed = false;
+    let droppedExtras = false;
     const restRaws = scenarios.slice(1);
     for (let idx = 0; idx < restRaws.length; idx++) {
       const rawX = restRaws[idx];
@@ -1054,29 +1135,45 @@
       const xrs = xId ? getRuleset(xId) : undefined;
       const xv = xrs ? validateScenario(rawX, xrs) : null;
       if (xv?.ok && xv.scenario) {
-        if (idx === 0) secondValid = xv.scenario;
-        else validatedRest.push(xv.scenario);
+        if (idx === 0) {
+          secondValid = xv.scenario;
+          importNotices.push(...xv.notices.map((n) => `Plan B: ${n}`));
+        } else if (secondValid) {
+          validatedRest.push(xv.scenario);
+        } else {
+          // No valid second plan: a later plan cannot be preserved at its
+          // index (admitting it would shift it into the Plan B slot on the
+          // next write). It is dropped on first write, disclosed below.
+          droppedExtras = true;
+        }
       } else {
         extrasFailed = true;
         if (idx === 0 && xv) importNotices.push(...xv.notices.map((n) => `Plan B: ${n}`));
       }
     }
-    preservedExtras = validatedRest;
+    preservedExtras = secondValid ? validatedRest : [];
     if (secondValid) {
       hydrateSecond(secondValid);
       compareMode = true;
-      bannerResetTarget = bannerIsCarried ? 'A' : secondValid.scope.transition === 'carried-exception' ? 'B' : null;
+      carriedTargets = [
+        ...(aCarried ? (['A'] as const) : []),
+        ...(secondValid.scope.transition === 'carried-exception' ? (['B'] as const) : []),
+      ];
     } else {
       compareMode = false;
-      bannerResetTarget = bannerIsCarried ? 'A' : null;
+      bInitialized = false;
+      carriedTargets = aCarried ? ['A'] : [];
     }
-    if (restRaws.length > 1) {
+    if (restRaws.length > 1 && secondValid) {
       importNotices.push('This link has more than two plans. Only the first two are shown; the rest stay in the link.');
     }
-    if (extrasFailed) {
-      importNotices.push('This link has extra plans this version cannot show yet.');
+    if (droppedExtras) {
+      importNotices.push('This link has extra plans that cannot be shown here. They will be removed when you edit.');
+    }
+    if (extrasFailed || droppedExtras) {
+      if (extrasFailed) importNotices.push('This link has extra plans this version cannot show yet.');
       protectedQuery = window.location.search;
-      protectedEncoding = encodeScenarios([v.scenario, ...(secondValid ? [secondValid] : []), ...validatedRest]);
+      protectedEncoding = encodeScenarios([v.scenario, ...(secondValid ? [secondValid] : []), ...preservedExtras]);
     } else {
       protectedQuery = null;
       protectedEncoding = null;
@@ -1105,7 +1202,16 @@
   });
 
   function applyBadgeReset() {
-    if (bannerResetTarget === 'B') {
+    const target = carriedTargets[0];
+    if (!target) return;
+    const finish = () => {
+      carriedTargets = carriedTargets.filter((t) => t !== target);
+      if (carriedTargets.length === 0) {
+        importNotices = [];
+        importBannerDismissed = true;
+      }
+    };
+    if (target === 'B') {
       const currentB = computedB.validation.scenario;
       if (!currentB) return;
       const rb = resetToNewScope(currentB, { mintId: () => globalThis.crypto.randomUUID() });
@@ -1114,10 +1220,7 @@
         return;
       }
       hydrateSecond(rb.scenario);
-      bannerResetTarget = null;
-      bannerIsCarried = false;
-      importNotices = [];
-      importBannerDismissed = true;
+      finish();
       return;
     }
     const current = computed.validation.scenario;
@@ -1129,10 +1232,7 @@
     }
     hydrate(r.scenario);
     guaranteeOverride = r.scenario.guaranteeMode === 'specific' || r.scenario.guaranteeMode === 'none' ? r.scenario.guaranteeMode : null;
-    bannerIsCarried = false;
-    bannerResetTarget = null;
-    importNotices = [];
-    importBannerDismissed = true;
+    finish();
   }
 
   /** Banner [Start fresh]: back to the plain defaults. */
@@ -1169,8 +1269,7 @@
     importNotices = [];
     importBannerDismissed = true;
     importedFromLink = false;
-    bannerIsCarried = false;
-    bannerResetTarget = null;
+    carriedTargets = [];
     compareMode = false;
     bInitialized = false;
     preservedExtras = [];
@@ -1188,24 +1287,34 @@
     {#if computed.result}
       <HeadlineStrip text={stripText} />
       <p class="wallet-readout tnum">{readoutText}</p>
-      {#if compareMode && computedB.result}
-        <HeadlineStrip text={`Plan B: ${stripTextB}`} />
-        <p class="wallet-readout tnum">Plan B: {readoutTextB}</p>
+    {/if}
+    {#if compareMode && computedB.result}
+      <HeadlineStrip text={`Plan B: ${stripTextB}`} />
+      <p class="wallet-readout tnum">Plan B: {readoutTextB}</p>
+    {/if}
+    {#if computed.result && anyDailyAssumed}
+      <p class="field-hint">{compareMode ? 'Plan A: ' : ''}Daily pulls below include an assumed amount of Paid SQ. Enter your Paid SQ split to be sure.</p>
+    {:else if computed.result && anyDailyUsed}
+      <p class="field-hint">{compareMode ? 'Plan A: ' : ''}Daily pulls below use your entered Paid SQ.</p>
+    {/if}
+    {#if compareMode && dailyFlagsB.assumed}
+      <p class="field-hint">Plan B: Daily pulls below include an assumed amount of Paid SQ. Enter your Paid SQ split to be sure.</p>
+    {:else if compareMode && dailyFlagsB.used}
+      <p class="field-hint">Plan B: Daily pulls below use your entered Paid SQ.</p>
+    {/if}
+    {#if !computed.result && !computedB.result}
+      {#if computed.resultError}
+        <p class="field-error">{computed.resultError}</p>
+      {:else}
+        <HeadlineStrip text="Fill in the boxes to see your odds." />
       {/if}
-      {#if anyDailyAssumed}
-        <p class="field-hint">Daily pulls below include an assumed amount of Paid SQ. Enter your Paid SQ split to be sure.</p>
-      {:else if anyDailyUsed}
-        <p class="field-hint">Daily pulls below use your entered Paid SQ.</p>
-      {/if}
-    {:else if computed.resultError}
+    {:else if !computed.result && computed.resultError}
       <p class="field-error">{computed.resultError}</p>
-    {:else}
-      <HeadlineStrip text="Fill in the boxes to see your odds." />
     {/if}
   </section>
 
   {#if !importBannerDismissed && (importNotices.length > 0 || importedFromLink)}
-    <!-- bannerIsCarried is set only by a successful carried import -->
+    <!-- carriedTargets is set only by a successful carried import -->
     <div class="import-banner" role="status">
       <p><strong>You opened a shared plan.</strong></p>
       {#each [...new Set(importNotices.map(noticeText))] as line (line)}
@@ -1214,20 +1323,20 @@
       {#if importedFromLink && importNotices.length === 0}
         <p>These settings came from the link.</p>
       {/if}
-      {#if bannerResetTarget !== null}
+      {#if carriedTargets.length > 0}
         <p>
-          This link claims a carry-over from an earlier banner ({bannerResetTarget === 'B' ? bIdentity.exceptionId : exceptionIdState}). We cannot check it from the link.
+          Plan {carriedTargets[0]}: This link claims counts carried over from an earlier banner. We cannot check it from the link.
           The counts are used as entered.
         </p>
         <div class="chip-row">
           <button type="button" class="chip-btn" onclick={() => (importBannerDismissed = true)}>Keep as claimed</button>
-          <button type="button" class="chip-btn" onclick={applyBadgeReset}>Reset counts to zero</button>
-          <button type="button" class="chip-btn" onclick={resetToDefaults}>Start fresh</button>
+          <button type="button" class="chip-btn" onclick={applyBadgeReset}>Reset Plan {carriedTargets[0]} counts to zero</button>
+          <button type="button" class="chip-btn" onclick={resetToDefaults}>Reset to defaults</button>
         </div>
       {:else}
         <div class="chip-row">
-          <button type="button" class="chip-btn" onclick={() => (importBannerDismissed = true)}>Keep this plan</button>
-          <button type="button" class="chip-btn" onclick={resetToDefaults}>Start fresh</button>
+          <button type="button" class="chip-btn" onclick={() => (importBannerDismissed = true)}>Use these settings</button>
+          <button type="button" class="chip-btn" onclick={resetToDefaults}>Reset to defaults</button>
         </div>
       {/if}
     </div>
@@ -1236,6 +1345,24 @@
   <div class="panels">
     <div class="panel-wide">
       <Panel title="Your plan">
+        <div class="compare-toggle-row">
+          <SegmentedControl
+            label="Plans to compare"
+            id="compare-plans"
+            options={[{ value: 'one', label: 'One plan' }, { value: 'two', label: 'Two plans' }]}
+            value={compareMode ? 'two' : 'one'}
+            onChange={(v) => (v === 'two' ? enableCompare() : stopCompare())}
+          />
+          {#if compareMode}
+            <p class="field-hint">Plans are alternatives: spend here or there, not both.</p>
+          {/if}
+          {#if compareMode && preservedExtras.length > 0}
+            <p class="field-hint">Stopping the comparison also removes the extra plans in this link.</p>
+          {/if}
+          {#if !compareMode && preservedExtras.length > 0}
+            <p class="field-hint">This link has extra plans beyond the two shown. They stay in the link.</p>
+          {/if}
+        </div>
         <div class="input-sections">
           <section class="input-section" aria-labelledby="input-server-title">
             <h3 class="section-title" id="input-server-title">Server and chance</h3>
@@ -1271,16 +1398,16 @@
               inputmode="decimal"
               bind:value={customRateStr}
               placeholder={String(ruleset.rates.soloSSR * 100)}
-              aria-describedby={descFor('custom-rate', false, !!fieldError('valuePerPull-invalid'))}
+              aria-describedby={descFor('custom-rate', Number.isFinite(customPct) && customPct >= 0, !!fieldError('valuePerPull-invalid'))}
               aria-invalid={!!fieldError('valuePerPull-invalid')}
             />
             <span class="suffix" aria-hidden="true">%</span>
           </div>
         </Field>
         {#if Number.isFinite(customPct) && customPct > 0}
-          <p class="field-hint tnum">{customPct}% = 1 in ~{Math.round(100 / customPct)} pulls</p>
+          <p class="field-hint tnum" id="custom-rate-hint">{customPct}% = 1 in ~{Math.round(100 / customPct)} pulls</p>
         {:else if customPct === 0}
-          <p class="field-hint">0% = never hits</p>
+          <p class="field-hint" id="custom-rate-hint">0% = never hits</p>
         {/if}
         {#if Number.isFinite(customPct) && customPct > 1}
           <p class="field-hint">
@@ -1295,7 +1422,6 @@
         </label>
         <p class="field-hint">No guaranteed copy is counted for custom chances, unless you tick the box above.</p>
       {/if}
-      <p class="field-hint">Rules checked on {ruleset.verifiedAsOf}</p>
           </section>
           <section class="input-section" aria-labelledby="input-copies-title">
             <h3 class="section-title" id="input-copies-title">Copies</h3>
@@ -1318,7 +1444,7 @@
         <SegmentedControl
           label="Count pulls as"
           id="pity-entry"
-          options={[{ value: 'done', label: 'Done' }, { value: 'remaining', label: 'Still needed' }]}
+          options={[{ value: 'done', label: 'Pulls done' }, { value: 'remaining', label: 'Pulls still needed' }]}
           value={effectivePityMode}
           onChange={(v) => setPityMode(v as 'done' | 'remaining')}
         />
@@ -1329,7 +1455,7 @@
             label="Pulls you already did"
             id="pity-done"
             help="Since the featured Servant last appeared. Other servants do not reset it. A rotating lineup resets it when the lineup changes. Check Summon History on the banner screen."
-            hint={pityApplicable ? undefined : 'Not used here. No guaranteed copy applies in this mode/ruleset.'}
+            hint={pityApplicable ? undefined : 'Not used here.'}
             error={fieldError('pityDone-invalid')}
           >
             <input id="pity-done" type="text" inputmode="numeric" bind:value={pityDoneStr} disabled={!pityApplicable} aria-describedby={descFor('pity-done', !pityApplicable, !!fieldError('pityDone-invalid'))} aria-invalid={!!fieldError('pityDone-invalid')} />
@@ -1352,7 +1478,9 @@
           <button type="button" class="chip-btn" disabled={!pityApplicable} onclick={() => adjustPity(-1)}>−1</button>
           <button type="button" class="chip-btn" disabled={!pityApplicable} onclick={() => adjustPity(1)}>+1</button>
           <button type="button" class="chip-btn" disabled={!pityApplicable} onclick={() => adjustPity(10)}>+10</button>
-          <button type="button" class="chip-btn" disabled={!pityApplicable} onclick={resetPity}>Reset pity to 0</button>
+        </div>
+        <div class="chip-row">
+          <button type="button" class="chip-btn" disabled={!pityApplicable} onclick={resetPity}>Reset pulls done to 0</button>
         </div>
       </fieldset>
       <p class="field-hint">Reset only changes this count. Update copies owned when you pull the featured Servant.</p>
@@ -1414,10 +1542,12 @@
           {#if compareMode}
           <section class="input-section input-section-wide" aria-labelledby="input-planb-title">
             <h3 class="section-title" id="input-planb-title">Plan B</h3>
-            <p class="field-hint">Plans are alternatives: spend here or there, not both. Plan B starts as a copy of Plan A. Change only the boxes you want to compare. Counts never carry to a new banner.</p>
-            {#if bDiffLines.length > 0}
+            <p class="field-hint">Plan B starts as a copy of Plan A. Change only the boxes you want to compare.</p>
+            {#if bNotReady}
+              <p class="field-hint">Plan B is not ready yet. Fix the entries above.</p>
+            {:else if bDiffLines.length > 0}
               <div class="diff-row">
-                {#each bDiffLines as line (line)}<span class="badge diff-chip">Plan B: {line}</span>{/each}
+                {#each bDiffLines as line (line)}<span class="badge diff-chip">{line}</span>{/each}
               </div>
             {:else if computed.validation.scenario && computedB.validation.scenario}
               <p class="field-hint">Plan B is the same as Plan A so far.</p>
@@ -1425,6 +1555,7 @@
             <div class="b-fields">
               <SegmentedControl
                 label="Server"
+                labelPrefix="Plan B: "
                 id="server-b"
                 options={[{ value: NA_ID, label: 'North America' }, { value: JP_ID, label: 'Japan' }]}
                 value={regionIdB}
@@ -1434,6 +1565,7 @@
                 <RadioCard
                   selected={rateModeB === 'preset'}
                   tabIndex={rateModeB === 'preset' ? 0 : -1}
+                  ariaLabel="Plan B: Featured Servant, only one on the banner"
                   title="Featured Servant, only one on the banner"
                   description={`${rulesetB.rates.soloSSR * 100}% = about 1 in ${Math.round(1 / rulesetB.rates.soloSSR)} pulls`}
                   onSelect={() => setRateModeB('preset')}
@@ -1441,13 +1573,14 @@
                 <RadioCard
                   selected={rateModeB === 'custom'}
                   tabIndex={rateModeB === 'custom' ? 0 : -1}
+                  ariaLabel="Plan B: My own chance"
                   title="My own chance"
                   description="Copy the chance from Summon Details"
                   onSelect={() => setRateModeB('custom')}
                 />
               </div>
               {#if rateModeB === 'custom'}
-                <Field label="Your chance" id="custom-rate-b" error={fieldErrorB('valuePerPull-invalid')}>
+                <Field label="Your chance" labelPrefix="Plan B: " id="custom-rate-b" error={fieldErrorB('valuePerPull-invalid')}>
                   <div class="input-suffix">
                     <input
                       id="custom-rate-b"
@@ -1455,16 +1588,16 @@
                       inputmode="decimal"
                       bind:value={customRateStrB}
                       placeholder={String(rulesetB.rates.soloSSR * 100)}
-                      aria-describedby={descFor('custom-rate-b', false, !!fieldErrorB('valuePerPull-invalid'))}
+                      aria-describedby={descFor('custom-rate-b', Number.isFinite(customPctB) && customPctB >= 0, !!fieldErrorB('valuePerPull-invalid'))}
                       aria-invalid={!!fieldErrorB('valuePerPull-invalid')}
                     />
                     <span class="suffix" aria-hidden="true">%</span>
                   </div>
                 </Field>
                 {#if Number.isFinite(customPctB) && customPctB > 0}
-                  <p class="field-hint tnum">{customPctB}% = 1 in ~{Math.round(100 / customPctB)} pulls</p>
+                  <p class="field-hint tnum" id="custom-rate-b-hint">{customPctB}% = 1 in ~{Math.round(100 / customPctB)} pulls</p>
                 {:else if customPctB === 0}
-                  <p class="field-hint">0% = never hits</p>
+                  <p class="field-hint" id="custom-rate-b-hint">0% = never hits</p>
                 {/if}
                 {#if Number.isFinite(customPctB) && customPctB > 1}
                   <p class="field-hint">
@@ -1475,14 +1608,15 @@
                 {/if}
                 <label class="checkbox-row">
                   <input type="checkbox" checked={hypotheticalB} onchange={(e) => setHypotheticalB(e.currentTarget.checked)} />
-                  Pretend there is a guaranteed copy (may not match any real banner)
+                  <span><span class="visually-hidden">Plan B: </span>Pretend there is a guaranteed copy (may not match any real banner)</span>
                 </label>
                 <p class="field-hint">No guaranteed copy is counted for custom chances, unless you tick the box above.</p>
               {/if}
-              <Stepper label="Copies you own now" id="copies-owned-b" value={currentNPB} min={0} max={5} onChange={(n) => (currentNPB = n)} />
-              <Stepper label="Copies you want" id="target-copies-b" value={targetNPB} min={1} max={5} onChange={(n) => (targetNPB = n)} />
+              <Stepper label="Copies you own now" labelPrefix="Plan B: " id="copies-owned-b" value={currentNPB} min={0} max={5} onChange={(n) => (currentNPB = n)} />
+              <Stepper label="Copies you want" labelPrefix="Plan B: " id="target-copies-b" value={targetNPB} min={1} max={5} onChange={(n) => (targetNPB = n)} />
               {#if targetNPB === 5}
-                <Stepper label="Extra copies past the max" id="extra-copies-b" value={extraCopiesB} min={0} max={5} onChange={(n) => (extraCopiesB = n)} />
+                <Stepper label="Extra copies past the max" labelPrefix="Plan B: " id="extra-copies-b" value={extraCopiesB} min={0} max={5} onChange={(n) => (extraCopiesB = n)} />
+                <p class="field-hint">Past the max level, extra copies are just duplicates.</p>
               {/if}
               {#if fieldErrorB('currentNP-gt-targetNP')}
                 <p class="field-error">{fieldErrorB('currentNP-gt-targetNP')}</p>
@@ -1493,8 +1627,9 @@
               {#if pityApplicableB}
                 <SegmentedControl
                   label="Count pulls as"
+                  labelPrefix="Plan B: "
                   id="pity-entry-b"
-                  options={[{ value: 'done', label: 'Done' }, { value: 'remaining', label: 'Still needed' }]}
+                  options={[{ value: 'done', label: 'Pulls done' }, { value: 'remaining', label: 'Pulls still needed' }]}
                   value={effectivePityModeB}
                   onChange={(v) => setPityModeB(v as 'done' | 'remaining')}
                 />
@@ -1503,9 +1638,11 @@
                 {#if effectivePityModeB === 'done'}
                   <Field
                     label="Pulls you already did"
+                    labelPrefix="Plan B: "
                     id="pity-done-b"
                     help="Since the featured Servant last appeared. Other servants do not reset it. A rotating lineup resets it when the lineup changes. Check Summon History on the banner screen."
-                    hint={pityApplicableB ? undefined : 'Not used here. No guaranteed copy applies in this mode/ruleset.'}
+                    helpAriaLabel="Help for Plan B pulls you already did"
+                    hint={pityApplicableB ? undefined : 'Not used here.'}
                     error={fieldErrorB('pityDone-invalid')}
                   >
                     <input id="pity-done-b" type="text" inputmode="numeric" bind:value={pityDoneStrB} disabled={!pityApplicableB} aria-describedby={descFor('pity-done-b', !pityApplicableB, !!fieldErrorB('pityDone-invalid'))} aria-invalid={!!fieldErrorB('pityDone-invalid')} />
@@ -1513,6 +1650,7 @@
                 {:else}
                   <Field
                     label="Pulls still needed"
+                    labelPrefix="Plan B: "
                     id="pity-remaining-b"
                     hint="We turn this into pulls done for you."
                     error={fieldErrorB('pityDone-invalid')}
@@ -1528,15 +1666,23 @@
                   <button type="button" class="chip-btn" disabled={!pityApplicableB} onclick={() => adjustPityB(-1)}>−1</button>
                   <button type="button" class="chip-btn" disabled={!pityApplicableB} onclick={() => adjustPityB(1)}>+1</button>
                   <button type="button" class="chip-btn" disabled={!pityApplicableB} onclick={() => adjustPityB(10)}>+10</button>
-                  <button type="button" class="chip-btn" disabled={!pityApplicableB} onclick={resetPityB}>Reset pity to 0</button>
-                  <button type="button" class="chip-btn" onclick={startBAsNewBanner}>Start counts at zero (new banner)</button>
+                </div>
+                <div class="chip-row">
+                  <button type="button" class="chip-btn" disabled={!pityApplicableB} onclick={resetPityB}>Reset pulls done to 0</button>
                 </div>
               </fieldset>
-              <Field label="Free pull progress" id="bonus-progress-b" help="Every 10 pulls earns 1 free pull." error={fieldErrorB('bonusProgress-invalid')}>
+              <div class="chip-row">
+                <button type="button" class="chip-btn" onclick={startBAsNewBanner}>Start counts at zero (new banner)</button>
+              </div>
+              {#if newBannerNoticeB}
+                <p class="field-hint">{newBannerNoticeB}</p>
+              {/if}
+              <Field label="Free pull progress" labelPrefix="Plan B: " id="bonus-progress-b" help="Every 10 pulls earns 1 free pull." helpAriaLabel="Help for Plan B free pull progress" error={fieldErrorB('bonusProgress-invalid')}>
                 <input id="bonus-progress-b" type="text" inputmode="numeric" bind:value={bonusStrB} aria-describedby={descFor('bonus-progress-b', false, !!fieldErrorB('bonusProgress-invalid'))} aria-invalid={!!fieldErrorB('bonusProgress-invalid')} />
               </Field>
               <SegmentedControl
                 label="Count from"
+                labelPrefix="Plan B: "
                 id="counting-from-b"
                 options={[{ value: 'wallet', label: 'What I have' }, { value: 'manualPulls', label: 'I type a number' }]}
                 value={budgetModeB}
@@ -1544,34 +1690,37 @@
               />
               <fieldset class="fieldset" disabled={budgetModeB !== 'wallet'}>
                 <div class="wallet-grid">
-                  <Field label="Saint Quartz you have" id="sq-b" error={fieldErrorB('sq-invalid')}>
+                  <Field label="Saint Quartz you have" labelPrefix="Plan B: " id="sq-b" error={fieldErrorB('sq-invalid')}>
                     <input id="sq-b" type="text" inputmode="numeric" bind:value={sqStrB} aria-describedby={descFor('sq-b', false, !!fieldErrorB('sq-invalid'))} aria-invalid={!!fieldErrorB('sq-invalid')} />
                   </Field>
-                  <Field label="Tickets you have" id="tickets-b" error={fieldErrorB('tickets-invalid')}>
+                  <Field label="Tickets you have" labelPrefix="Plan B: " id="tickets-b" error={fieldErrorB('tickets-invalid')}>
                     <input id="tickets-b" type="text" inputmode="numeric" bind:value={ticketsStrB} aria-describedby={descFor('tickets-b', false, !!fieldErrorB('tickets-invalid'))} aria-invalid={!!fieldErrorB('tickets-invalid')} />
                   </Field>
                 </div>
                 <label class="checkbox-row">
                   <input type="checkbox" bind:checked={paidKnownB} />
-                  I know how many paid stones I have
+                  <span><span class="visually-hidden">Plan B: </span>I know how many paid stones I have</span>
                 </label>
-                <Field label="Paid stones" id="paid-sq-b" help="Paid SQ is SQ you bought. Daily cheap pulls need Paid SQ." error={paidKnownB ? fieldErrorB('paidSq-invalid') : undefined}>
+                <Field label="Paid stones" labelPrefix="Plan B: " id="paid-sq-b" help="Paid SQ is SQ you bought. Daily cheap pulls need Paid SQ." helpAriaLabel="Help for Plan B paid stones" error={paidKnownB ? fieldErrorB('paidSq-invalid') : undefined}>
                   <input id="paid-sq-b" type="text" inputmode="numeric" bind:value={paidSqStrB} disabled={!paidKnownB} aria-describedby={descFor('paid-sq-b', false, paidKnownB && !!fieldErrorB('paidSq-invalid'))} aria-invalid={paidKnownB && !!fieldErrorB('paidSq-invalid')} />
                 </Field>
                 <Field
                   label="Daily cheap pulls still to use"
+                  labelPrefix="Plan B: "
                   id="planned-daily-b"
                   help="Count each daily chance you have not used yet. A used pull is already in your pull count and its Paid SQ is spent. Usually one chance a day. On a JP lineup-change day there can be two: after midnight and at 4:00 a.m."
+                  helpAriaLabel="Help for Plan B daily cheap pulls still to use"
                   error={fieldErrorB('plannedDailyPulls-invalid')}
                 >
                   <input id="planned-daily-b" type="text" inputmode="numeric" bind:value={plannedDailyStrB} aria-describedby={descFor('planned-daily-b', false, !!fieldErrorB('plannedDailyPulls-invalid'))} aria-invalid={!!fieldErrorB('plannedDailyPulls-invalid')} />
                 </Field>
                 <label class="checkbox-row">
                   <input type="checkbox" bind:checked={slotsKnownB} />
-                  Only count daily pulls for some days
+                  <span><span class="visually-hidden">Plan B: </span>Only count daily pulls for some days</span>
                 </label>
                 <Field
                   label="Days of daily pulls left"
+                  labelPrefix="Plan B: "
                   id="daily-slots-b"
                   error={slotsKnownB ? fieldErrorB('dailySlotsRemaining-invalid') : undefined}
                 >
@@ -1579,7 +1728,7 @@
                 </Field>
               </fieldset>
               {#if budgetModeB === 'manualPulls'}
-                <Field label="Pulls you can spend" id="manual-pulls-b" error={fieldErrorB('manualPulls-invalid')}>
+                <Field label="Pulls you can spend" labelPrefix="Plan B: " id="manual-pulls-b" error={fieldErrorB('manualPulls-invalid')}>
                   <input id="manual-pulls-b" type="text" inputmode="numeric" bind:value={manualPullsStrB} aria-describedby={descFor('manual-pulls-b', false, !!fieldErrorB('manualPulls-invalid'))} aria-invalid={!!fieldErrorB('manualPulls-invalid')} />
                 </Field>
               {/if}
@@ -1593,33 +1742,13 @@
           </section>
           {/if}
         </div>
-        <div class="compare-toggle-row">
-          <SegmentedControl
-            label="Plans to compare"
-            id="compare-plans"
-            options={[{ value: 'one', label: 'One plan' }, { value: 'two', label: 'Two plans' }]}
-            value={compareMode ? 'two' : 'one'}
-            onChange={(v) => (v === 'two' ? enableCompare() : stopCompare())}
-          />
-          {#if compareMode}
-            <p class="field-hint">Plans are alternatives: spend here or there, not both.</p>
-          {/if}
-          {#if compareMode && preservedExtras.length > 0}
-            <p class="field-hint">Stopping the comparison also removes the extra plans in this link.</p>
-          {/if}
-          {#if !compareMode && preservedExtras.length > 0}
-            <p class="field-hint">This link has extra plans beyond the two shown. They stay in the link.</p>
-          {/if}
-        </div>
       </Panel>
     </div>
 
     <div class="panel-wide" id="odds">
       <Panel title="Your odds">
-        {#if computed.result && computed.result.additionalCopies === 0}
-          <p>You already have these copies. No more pulls are needed for this goal.</p>
-        {:else if computed.result}
-          <Badge text={VALIDITY_CHIP} />
+        {#if computed.result}
+          <p class="validity-note">{VALIDITY_CHIP}</p>
           {#if computed.result.scenario.rate.source === 'custom'}
             <p class="field-hint">{customModeWarning(computed.result.scenario.customGuaranteeOptIn === true)}</p>
           {/if}
@@ -1639,44 +1768,46 @@
               <tbody>
                 {#each compareModel.rows as row (row.q)}
                   <tr>
-                    <th scope="row">
-                      {row.label}
-                      <span class="cell-subtext">Difference: {deltaText(row.deltaPulls, 'pulls')} · {deltaText(row.deltaSq, 'SQ')}</span>
-                    </th>
-                    <td class="tnum">Plan A: {row.pullsA === null ? '-' : fmt(row.pullsA)}<br>Plan B: {row.pullsB === null ? '-' : fmt(row.pullsB)}</td>
-                    <td class="tnum">Plan A: {row.sqA === null ? '-' : `${fmt(row.sqA)} SQ`}<br>Plan B: {row.sqB === null ? '-' : `${fmt(row.sqB)} SQ`}</td>
+                    <th scope="row">{row.label}</th>
+                    <td class="tnum">Plan A: {row.pullsA === null ? '-' : fmt(row.pullsA)}<br>Plan B: {row.pullsB === null ? '-' : fmt(row.pullsB)}<span class="cell-subtext">Plan B: {deltaText(row.deltaPulls, 'pulls')}</span></td>
+                    <td class="tnum">Plan A: {row.sqA === null ? '-' : `${fmt(row.sqA)} SQ`}<br>Plan B: {row.sqB === null ? '-' : `${fmt(row.sqB)} SQ`}<span class="cell-subtext">Plan B: {deltaText(row.deltaSq, 'SQ')}</span>{#if row.dailyA}<span class="cell-subtext">Plan A incl. assumed Paid SQ</span>{/if}{#if row.dailyB}<span class="cell-subtext">Plan B incl. assumed Paid SQ</span>{/if}{#if shortBy(row.sqA, walletSqA)}<span class="cell-subtext">Plan A {shortBy(row.sqA, walletSqA)}</span>{/if}{#if shortBy(row.sqB, walletSqB)}<span class="cell-subtext">Plan B {shortBy(row.sqB, walletSqB)}</span>{/if}</td>
                   </tr>
                 {/each}
                 <tr class="row-expected">
                   <th scope="row">
                     Average
-                    <span class="cell-subtext">Average over many games. Not a typical banner. Difference: {deltaText(compareModel.expected.deltaPulls, 'pulls')} · {deltaText(compareModel.expected.deltaSq, 'SQ')}</span>
+                    <span class="cell-subtext">Average over many games. Not a typical banner.</span>
                   </th>
-                  <td class="tnum">Plan A: {compareModel.expected.pullsA === null ? '-' : fmt(compareModel.expected.pullsA)}<br>Plan B: {compareModel.expected.pullsB === null ? '-' : fmt(compareModel.expected.pullsB)}</td>
-                  <td class="tnum">Plan A: {compareModel.expected.sqA === null ? '-' : `${fmt(compareModel.expected.sqA)} SQ`}<br>Plan B: {compareModel.expected.sqB === null ? '-' : `${fmt(compareModel.expected.sqB)} SQ`}</td>
+                  <td class="tnum">Plan A: {compareModel.expected.pullsA === null ? '-' : fmt(compareModel.expected.pullsA)}<br>Plan B: {compareModel.expected.pullsB === null ? '-' : fmt(compareModel.expected.pullsB)}<span class="cell-subtext">Plan B: {deltaText(compareModel.expected.deltaPulls, 'pulls')}</span></td>
+                  <td class="tnum">Plan A: {compareModel.expected.sqA === null ? '-' : `${fmt(compareModel.expected.sqA)} SQ`}<br>Plan B: {compareModel.expected.sqB === null ? '-' : `${fmt(compareModel.expected.sqB)} SQ`}<span class="cell-subtext">Plan B: {deltaText(compareModel.expected.deltaSq, 'SQ')}</span>{#if compareModel.expected.dailyA}<span class="cell-subtext">Plan A incl. assumed Paid SQ</span>{/if}{#if compareModel.expected.dailyB}<span class="cell-subtext">Plan B incl. assumed Paid SQ</span>{/if}{#if shortBy(compareModel.expected.sqA, walletSqA)}<span class="cell-subtext">Plan A {shortBy(compareModel.expected.sqA, walletSqA)}</span>{/if}{#if shortBy(compareModel.expected.sqB, walletSqB)}<span class="cell-subtext">Plan B {shortBy(compareModel.expected.sqB, walletSqB)}</span>{/if}</td>
                 </tr>
                 <tr class="row-guarantee">
                   <th scope="row">
-                    Guaranteed copy
-                    <span class="cell-subtext">{compareModel.guarantee.note ?? `Difference: ${deltaText(compareModel.guarantee.deltaPulls, 'pulls')} · ${deltaText(compareModel.guarantee.deltaSq, 'SQ')}`}</span>
+                    {guaranteeHeader}
+                    {#if compareModel.guarantee.note}<span class="cell-subtext">{compareModel.guarantee.note}</span>{/if}
                   </th>
-                  <td class="tnum">Plan A: {compareModel.guarantee.pullsA === null ? '-' : fmt(compareModel.guarantee.pullsA)}<span class="cell-subtext">{compareModel.guarantee.labelA}</span><br>Plan B: {compareModel.guarantee.pullsB === null ? '-' : fmt(compareModel.guarantee.pullsB)}<span class="cell-subtext">{compareModel.guarantee.labelB}</span></td>
-                  <td class="tnum">Plan A: {compareModel.guarantee.sqA === null ? '-' : `${fmt(compareModel.guarantee.sqA)} SQ`}<br>Plan B: {compareModel.guarantee.sqB === null ? '-' : `${fmt(compareModel.guarantee.sqB)} SQ`}</td>
+                  <td class="tnum">Plan A: {compareModel.guarantee.pullsA === null ? '-' : fmt(compareModel.guarantee.pullsA)}<span class="cell-subtext">{compareModel.guarantee.labelA}</span><br>Plan B: {compareModel.guarantee.pullsB === null ? '-' : fmt(compareModel.guarantee.pullsB)}<span class="cell-subtext">{compareModel.guarantee.labelB}</span>{#if !compareModel.guarantee.note}<span class="cell-subtext">Plan B: {deltaText(compareModel.guarantee.deltaPulls, 'pulls')}</span>{/if}</td>
+                  <td class="tnum">Plan A: {compareModel.guarantee.sqA === null ? '-' : `${fmt(compareModel.guarantee.sqA)} SQ`}<br>Plan B: {compareModel.guarantee.sqB === null ? '-' : `${fmt(compareModel.guarantee.sqB)} SQ`}{#if !compareModel.guarantee.note}<span class="cell-subtext">Plan B: {deltaText(compareModel.guarantee.deltaSq, 'SQ')}</span>{/if}{#if shortBy(compareModel.guarantee.sqA, walletSqA)}<span class="cell-subtext">Plan A {shortBy(compareModel.guarantee.sqA, walletSqA)}</span>{/if}{#if shortBy(compareModel.guarantee.sqB, walletSqB)}<span class="cell-subtext">Plan B {shortBy(compareModel.guarantee.sqB, walletSqB)}</span>{/if}</td>
                 </tr>
               </tbody>
             </table>
+            <h3 class="compare-subhead">Comparison</h3>
             <AssumptionList items={compareModel.lines} />
-            <p class="field-hint">Plans are alternatives: spend here or there, not both.</p>
+          {:else if computed.result.additionalCopies === 0}
+            <p>You already have these copies. No more pulls are needed for this goal.</p>
           {:else}
+            {#if compareMode}
+              <p class="field-hint">Plan B needs fixes. Showing Plan A only.</p>
+            {/if}
             <DataTable {sqHeader} rows={tableRows} />
+          {/if}
+          {#if compareMode}
+            <h3 class="compare-subhead">Plan A assumptions</h3>
           {/if}
           <AssumptionList items={assumptionDisplayLines} />
           {#if bAssumptionsDiffer}
-            <p class="compare-subhead">Plan B assumptions</p>
+            <h3 class="compare-subhead">Plan B assumptions</h3>
             <AssumptionList items={assumptionDisplayLinesB} />
-          {/if}
-          {#if shortfallText && !compareMode}
-            <p class="shortfall">{shortfallText}</p>
           {/if}
           <Disclosure title="How this works">
             <ul class="assumption-list">
@@ -1684,6 +1815,12 @@
               <li>{scopedConversionSentence(ruleset)}</li>
               {#if ticketEvidenceSentence(ruleset)}
                 <li>{ticketEvidenceSentence(ruleset)}</li>
+              {/if}
+              {#if compareMode && rulesetB.id !== ruleset.id}
+                <li>Plan B: {scopedConversionSentence(rulesetB)}</li>
+                {#if ticketEvidenceSentence(rulesetB)}
+                  <li>Plan B: {ticketEvidenceSentence(rulesetB)}</li>
+                {/if}
               {/if}
               <li>Daily pulls cost 1 Paid SQ. They count toward the guaranteed copy. They do not count toward the free pull.</li>
               <li>Counts reset when the banner changes. We do not carry counts over.</li>
@@ -1694,16 +1831,24 @@
           <button type="button" class="copy-btn" onclick={copyShareText}>
             {copied ? 'Copied' : 'Copy scenario as text'}
           </button>
+        {:else if compareMode && computedB.result}
+          <p>Plan B is ready. Plan A needs fixes before the comparison shows.</p>
+          {#if computedB.result.scenario.rate.source === 'custom'}
+            <p class="field-hint">Plan B: {customModeWarning(computedB.result.scenario.customGuaranteeOptIn === true)}</p>
+          {/if}
         {:else if computed.resultError}
           <p class="field-error">{computed.resultError}</p>
         {:else if computed.validation.errors.length > 0}
           <p>Fix these entries to see your odds:</p>
-          <AssumptionList items={[...new Set(computed.validation.errors)].map(errorText)} />
+          <AssumptionList items={[...new Set(computed.validation.errors)].map((c) => errorText(c))} />
         {/if}
         {#if computed.validation.scenario}
           <div class="share-row">
-            <button type="button" class="copy-btn" onclick={copyLink}>{linkCopied ? 'Link copied' : 'Copy link'}</button>
+            <button type="button" class="copy-btn" disabled={!linkCopyReady} onclick={copyLink}>{linkCopied ? 'Link copied' : 'Copy link'}</button>
             <p class="share-note">Anyone with this link can see these settings.</p>
+            {#if compareMode && !linkCopyReady}
+              <p class="share-note">Fix Plan B entries to copy the link.</p>
+            {/if}
           </div>
         {/if}
       </Panel>
@@ -1717,18 +1862,24 @@
               role="img"
               aria-label={chartModel.series.length > 1
                 ? 'Line chart comparing Plan A and Plan B. Solid line: Plan A. Dashed line: Plan B.'
-                : chartModel.ariaLabel}
+                : compareMode
+                  ? `Line chart for ${chartModel.series[0].label}: chance of getting the copies you need, as pulls grow.`
+                  : chartModel.ariaLabel}
             >{@html chartSvg}</div>
           </figure>
           {#if chartModel.series.length > 1}
             <p class="field-hint">Solid line: Plan A. Dashed line: Plan B.</p>
+          {:else if compareMode}
+            <p class="field-hint">Line: {chartModel.series[0].label}.</p>
           {/if}
-          <ul class="chart-annotations">
-            {#each chartModel.annotations as line (line)}
-              <li>{line}</li>
-            {/each}
-          </ul>
-          <p class="field-hint">The table above has the same numbers.</p>
+          <p class="field-hint">The table above lists pulls and SQ at each chance level.</p>
+          <Disclosure title="Chart numbers as text">
+            <ul class="chart-annotations">
+              {#each chartModel.annotations as line (line)}
+                <li>{line}</li>
+              {/each}
+            </ul>
+          </Disclosure>
         </Panel>
       </div>
     {/if}

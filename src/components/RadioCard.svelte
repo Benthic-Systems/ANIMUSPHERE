@@ -5,13 +5,15 @@
     description,
     onSelect,
     tabIndex = 0,
-  }: { selected: boolean; title: string; description: string; onSelect: () => void; tabIndex?: number } = $props();
+    ariaLabel,
+  }: { selected: boolean; title: string; description: string; onSelect: () => void; tabIndex?: number; ariaLabel?: string } = $props();
 </script>
 
 <button
   type="button"
   role="radio"
   aria-checked={selected}
+  aria-label={ariaLabel}
   tabindex={tabIndex}
   class="radio-card"
   class:selected

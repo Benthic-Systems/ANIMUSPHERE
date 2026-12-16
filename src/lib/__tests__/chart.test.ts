@@ -17,6 +17,7 @@ function inputFor(scenario: ReturnType<typeof makeScenario>, ruleset = NA): Char
     guaranteeBasis: r.structural.guaranteeBasis,
     firstCopyPityGuaranteedAt: r.structural.firstCopyPityGuaranteedAt,
     additionalCopies: r.additionalCopies,
+    youPulls: r.forwardCountedPulls,
   };
 }
 
@@ -36,15 +37,24 @@ describe('chart model vs table agreement', () => {
     expect(model.series[0].points[model.series[0].points.length - 1]).toEqual({ x: 330, y: 1 });
   });
 
-  it('expected and guarantee markers sit on the curve at the table values', () => {
+  it('you and guarantee markers sit on the curve at the wallet values', () => {
     const model = buildChartModel([inputFor(makeScenario())]);
-    const expected = model.series[0].markers.find((m) => m.kind === 'expected')!;
-    expect(expected.pulls).toBe(116);
-    expect(expected.shortLabel).toBe('Average');
+    // No Average marker on the chart any more: it lives in the table only.
+    expect(model.series[0].markers.some((m) => m.shortLabel === 'Average')).toBe(false);
+    const you = model.series[0].markers.find((m) => m.kind === 'you')!;
+    expect(you.pulls).toBe(330); // default 900 SQ wallet buys the guarantee count
+    expect(you.shortLabel).toBe('You: 330 pulls, 100%');
     const guarantee = model.series[0].markers.find((m) => m.kind === 'guarantee')!;
     expect(guarantee.pulls).toBe(330);
     expect(guarantee.cdf).toBe(1);
     expect(guarantee.shortLabel).toBe('Guaranteed copy');
+  });
+
+  it('labelSeries labels a lone compare series (never anonymous)', () => {
+    const input = { ...inputFor(makeScenario()), label: 'Plan B' };
+    const model = buildChartModel([input], { labelSeries: true });
+    expect(model.annotations.some((a) => a.startsWith('Plan B: 90%'))).toBe(true);
+    expect(model.series[0].markers.find((m) => m.kind === 'you')!.shortLabel).toContain('Plan B: You: 330 pulls');
   });
 
   it('downsampling keeps the exact endpoint and marker positions (NP5)', () => {
@@ -87,7 +97,7 @@ describe('structural tails', () => {
     expect(svg).toContain('chart-asymptote-line');
     expect(svg).toContain('chart-marker-open-dot');
     expect(svg).toContain('Never quite 100%');
-    // The only filled dots are the 50%/90%/Average markers below the top edge;
+    // The only filled dots are the 50%/90%/You markers below the top edge;
     // the endpoint at the top is the open circle checked above.
     expect(svg.match(/chart-marker-dot"/g)).toHaveLength(3);
   });
