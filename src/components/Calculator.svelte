@@ -20,16 +20,20 @@
       if (ruleset && validateScenario(raw, ruleset).ok) rendered++;
     }
     scenarioCount = rendered;
+    const invalid = scenarios.length - rendered;
+    const noticeSuffix = notices.length > 0 ? ` (${notices.join('; ')})` : '';
     status =
       rendered > 0
-        ? `Loaded ${rendered} shared scenario${rendered === 1 ? '' : 's'}.`
+        ? `Loaded ${rendered} shared scenario${rendered === 1 ? '' : 's'}.${invalid > 0 ? ` ${invalid} could not be read.` : ''}${noticeSuffix}`
         : notices.includes('unknown-codec-version')
           ? 'This link uses a newer format this version cannot read safely.'
-          : 'Calculator core ready (Phase 0 scaffold).';
+          : invalid > 0
+            ? `This link's scenario${invalid === 1 ? '' : 's'} could not be read.${noticeSuffix}`
+            : 'Calculator core ready (Phase 0 scaffold).';
   });
 </script>
 
-<section aria-label="Summon odds calculator">
+<section aria-label="ANIMUSPHERE — unofficial FGO summon odds calculator (fan tool)" style="min-height: var(--scaffold-height)">
   <h2>Summon odds calculator</h2>
   <p>{status}</p>
   {#if scenarioCount > 0}

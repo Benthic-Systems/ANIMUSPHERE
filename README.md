@@ -15,9 +15,13 @@ Fate/Grand Order.
 ## Status
 
 Phase 0 contracts freeze (plan v7, five external audit rounds): schema, rulesets, engine,
-cost solvers, URL codec, continuity resolver, theme tokens, CI — all in place with tests.
-The full calculator UI lands in Phase 1. See `docs/ANIMUSPHERE-plan-v7.md` (§13 is the
-Phase 0 exit checklist) and `docs/contracts.md`.
+cost solvers, URL codec, continuity resolver, theme tokens, CI — implemented with tests.
+The full calculator UI lands in Phase 1; its acceptance items (rendered copy from the
+frozen builders, 320px visual regression with the real table, self-hosted fonts) are
+named Phase 1 gates in `docs/contracts.md`, not Phase 0 claims. No license has been
+chosen yet (`package.json` is `UNLICENSED` + private) — maintainer decision pending.
+See `docs/ANIMUSPHERE-plan-v7.md` (§13 is the Phase 0 exit checklist) and
+`docs/contracts.md`.
 
 ## Local development
 
@@ -33,9 +37,20 @@ Node version: see `.nvmrc` (LTS major, mirrored in CI).
 
 ## Deploy (GitHub Pages, one-time)
 
-1. Push `main`. The `Pages` workflow runs tests/checks, builds, and deploys.
-2. In the repo: **Settings → Pages → Build and deployment → Source: GitHub Actions**
-   (one-time step; the workflow itself is committed).
+1. In the repo: **Settings → Pages → Build and deployment → Source: GitHub Actions**
+   (one-time step — already completed for this repo via the Pages API on 2026-12-15;
+   keep this step for fresh forks). The workflow itself is committed.
+2. Push `main`. The `Pages` workflow runs tests/checks, builds, and deploys.
+
+## Recovery playbook (neglect-resume)
+
+The deployed static site keeps serving even if the project sits idle — only rebuilding
+can break it. To resume: check out the latest tagged commit (or `main`), use the Node
+major in `.nvmrc`, `npm ci`, then `npm test && npm run check && npm run build`. Recovery
+points are tagged commits + the committed lockfile; never patch minified `dist/` output.
+Quarterly: scan `docs/competitors.md` recheck-by dates and the official-notice triggers
+in plan §10 (EN/JP anniversary pages, FAQ #44/#46/#48 and #1457 changes) before changing
+any ruleset data.
 
 ## File map
 

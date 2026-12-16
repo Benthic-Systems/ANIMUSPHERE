@@ -7,6 +7,7 @@ name: Pages
 on:
   push:
     branches: [main]
+  pull_request: # check job only on PRs (build/deploy guarded below) so Dependabot PRs are validated pre-merge
   workflow_dispatch:
 
 permissions:
@@ -31,6 +32,7 @@ jobs:
 
   build:
     needs: check
+    if: github.event_name != 'pull_request'
     runs-on: ubuntu-latest
     permissions:
       contents: read
@@ -42,10 +44,11 @@ jobs:
       # and Pages/build_type=workflow is enabled on the repo.
       - uses: withastro/action@a8b97df764791eb61fbf3338ef713b0e61ae05c5 # v6.1.4
         with:
-          node-version: '24' # mirrors .nvmrc (withastro/action has no node-version-file input)
+          node-version: '24' # mirror of .nvmrc + package.json engines (withastro/action has no node-version-file input)
 
   deploy:
     needs: build
+    if: github.event_name != 'pull_request'
     runs-on: ubuntu-latest
     permissions:
       contents: read

@@ -33,6 +33,48 @@ export function validateRulesetSeed(seed: unknown): { ok: boolean; errors: strin
   checkKeys(r.cost, COST_KEYS, COST_KEYS, 'cost', errors);
   if (r.cost && typeof r.cost === 'object') checkKeys(r.cost.multi, MULTI_KEYS, MULTI_KEYS, 'cost.multi', errors);
   checkKeys(r.continuityDefaults, DEFAULTS_KEYS, DEFAULTS_KEYS, 'continuityDefaults', errors);
+
+  // Value invariants (plan §5): keys alone are not a valid seed.
+  const nonEmptyStr = (v: unknown) => typeof v === 'string' && v.length > 0;
+  for (const f of ['id', 'region', 'effectiveFrom', 'verifiedAsOf']) {
+    if (!nonEmptyStr(r[f])) errors.push(`${f}: not-non-empty-string`);
+  }
+  if (!Array.isArray(r.sourceUrls) || !r.sourceUrls.every((u: unknown) => typeof u === 'string')) {
+    errors.push('sourceUrls: not-string-array');
+  }
+  const pity = r.pity as Record<string, any> | undefined;
+  if (pity) {
+    const comboOk =
+      (pity.threshold === null && pity.repeatPolicy === 'none' && pity.scope === 'none') ||
+      (Number.isSafeInteger(pity.threshold) &&
+        pity.threshold >= 1 &&
+        (pity.repeatPolicy === 'repeatable' || pity.repeatPolicy === 'once-per-lineup') &&
+        pity.scope === 'specific-target');
+    if (!comboOk) errors.push('pity: threshold/repeatPolicy/scope incoherent');
+  }
+  if (!Array.isArray(r.supportedGuaranteeModes) || !r.supportedGuaranteeModes.every((m: unknown) => m === 'specific' || m === 'none')) {
+    errors.push('supportedGuaranteeModes: must be a subset of [specific, none] in v1');
+  }
+  const rates = r.rates as Record<string, any> | undefined;
+  if (rates && !(typeof rates.soloSSR === 'number' && Number.isFinite(rates.soloSSR) && rates.soloSSR >= 0 && rates.soloSSR <= 1)) {
+    errors.push('rates.soloSSR: not-finite-in-0..1');
+  }
+  const cost = r.cost as Record<string, any> | undefined;
+  if (cost) {
+    if (cost.singleSQ !== 3) errors.push('cost.singleSQ: must be 3');
+    if (!cost.multi || cost.multi.pulls !== 11 || cost.multi.sq !== 30) errors.push('cost.multi: must be 11 pulls / 30 SQ');
+    if (typeof cost.ticketAdvancesBonus !== 'boolean') errors.push('cost.ticketAdvancesBonus: not-boolean');
+    if (!['official', 'community', 'assumed'].includes(cost.ticketAdvancesBonusEvidence)) errors.push('cost.ticketAdvancesBonusEvidence: invalid');
+    if (cost.dailyCountsToBonus !== false) errors.push('cost.dailyCountsToBonus: must be false');
+    if (cost.dailyCostsPaidSQ !== 1) errors.push('cost.dailyCostsPaidSQ: must be 1');
+    if (cost.dailyCountsToPity !== true) errors.push('cost.dailyCountsToPity: must be true');
+  }
+  const defaults = r.continuityDefaults as Record<string, any> | undefined;
+  if (defaults) {
+    for (const c of ['pity', 'bonus', 'daily']) {
+      if (defaults[c] !== 'reset-on-new-scope') errors.push(`continuityDefaults.${c}: must be reset-on-new-scope`);
+    }
+  }
   if (!Array.isArray(r.continuityExceptions)) {
     errors.push('continuityExceptions: not-an-array');
   } else {
@@ -40,6 +82,19 @@ export function validateRulesetSeed(seed: unknown): { ok: boolean; errors: strin
       checkKeys(e, EXCEPTION_KEYS, EXCEPTION_KEYS, `continuityExceptions[${i}]`, errors);
       const ex = e as Record<string, any>;
       checkKeys(ex?.applicability, APPLICABILITY_KEYS, APPLICABILITY_KEYS, `continuityExceptions[${i}].applicability`, errors);
+      const path = `continuityExceptions[${i}]`;
+      if (!nonEmptyStr(ex?.id)) errors.push(`${path}.id: not-non-empty-string`);
+      if (!Array.isArray(ex?.sourceUrls) || !ex.sourceUrls.every((u: unknown) => typeof u === 'string')) errors.push(`${path}.sourceUrls: not-string-array`);
+      if (!Array.isArray(ex?.preservedCounters) || !ex.preservedCounters.every((c: unknown) => ['pity', 'bonus', 'daily'].includes(c as string))) errors.push(`${path}.preservedCounters: invalid`);
+      const ap = ex?.applicability as Record<string, any> | undefined;
+      if (ap) {
+        if (!Array.isArray(ap.campaignIds) || ap.campaignIds.length === 0 || !ap.campaignIds.every((c: unknown) => typeof c === 'string' && c.length > 0)) errors.push(`${path}.applicability.campaignIds: must be non-empty strings`);
+        if (!['lineup-repeat-same-named', 'story-gate-mid-period'].includes(ap.event)) errors.push(`${path}.applicability.event: invalid`);
+        for (const f of ['lineupIds', 'fromDisplayPeriodIds', 'toDisplayPeriodIds']) {
+          if (!Array.isArray(ap[f]) || !ap[f].every((v: unknown) => typeof v === 'string')) errors.push(`${path}.applicability.${f}: not-string-array`);
+        }
+        if (typeof ap.requireSameLineupId !== 'boolean') errors.push(`${path}.applicability.requireSameLineupId: not-boolean`);
+      }
     });
   }
   return { ok: errors.length === 0, errors };

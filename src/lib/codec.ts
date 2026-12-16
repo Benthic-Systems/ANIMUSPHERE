@@ -11,7 +11,17 @@ const FIELDS = [
   'manualPulls', 'spend', 'ruleset', 'endsOn',
 ] as const;
 
-const num = (v: string | undefined): number | undefined => (v === undefined ? undefined : Number(v));
+// Strict numeric grammars: anything else decodes to NaN, which the validator
+// then rejects. Empty/whitespace/hex params must NEVER silently become 0/16.
+export const MAX_SCENARIOS = 8;
+
+const INT_RE = /^-?\d+$/;
+const RATE_RE = /^-?(?:\d+\.?\d*|\.\d+)(?:[eE][+-]?\d+)?$/;
+const numInt = (v: string | undefined): number | undefined =>
+  v === undefined ? undefined : INT_RE.test(v) ? Number(v) : NaN;
+const numRate = (v: string | undefined): number | undefined =>
+  v === undefined ? undefined : RATE_RE.test(v) ? Number(v) : NaN;
+const num = numInt;
 const boolExact = (v: string | undefined): boolean | string | undefined =>
   v === undefined ? undefined : v === 'true' ? true : v === 'false' ? false : v;
 
@@ -65,20 +75,37 @@ export function decodeScenarios(query: string | URLSearchParams): DecodeResult {
   const notices: string[] = [];
   const params = typeof query === 'string' ? new URLSearchParams(query.startsWith('?') ? query.slice(1) : query) : query;
   const versionRaw = params.get('v');
-  const version = versionRaw === null ? 1 : Number(versionRaw);
+  if (versionRaw === null) notices.push('codec-version-defaulted');
+  const version = versionRaw === null ? 1 : INT_RE.test(versionRaw) ? Number(versionRaw) : NaN;
   if (version !== 1) {
     notices.push('unknown-codec-version');
     return { scenarios: [], notices };
   }
-  const nRaw = Number(params.get('n') ?? '1');
-  const n = Number.isSafeInteger(nRaw) && nRaw >= 0 ? nRaw : 0;
-  if (n === 0 && params.get('n') !== '0') notices.push('scenario-count-invalid');
+  const nRawStr = params.get('n');
+  if (nRawStr === null) notices.push('scenario-count-defaulted');
+  const nRaw = nRawStr === null ? 1 : INT_RE.test(nRawStr) ? Number(nRawStr) : NaN;
+  if (!Number.isSafeInteger(nRaw) || nRaw < 0) {
+    notices.push('scenario-count-invalid');
+    return { scenarios: [], notices };
+  }
+  const n = nRaw;
+  if (n > MAX_SCENARIOS) {
+    notices.push('scenario-count-exceeds-cap');
+    return { scenarios: [], notices };
+  }
 
-  // Drop unknown params with a notice (whitelist rebuild on re-encode).
+  // Drop unknown/duplicate/out-of-range params with a notice (plan §5:
+  // unknown params dropped WITH notice; whitelist-rebuilt on re-encode).
+  const seen = new Set<string>();
   for (const key of params.keys()) {
+    if (seen.has(key)) continue;
+    seen.add(key);
+    if (params.getAll(key).length > 1) notices.push(`duplicate-param-dropped:${key}`);
     if (key === 'v' || key === 'n') continue;
-    const m = /^(\d+)\.([A-Za-z]+)$/.exec(key);
-    if (!m || !(FIELDS as readonly string[]).includes(m[2])) notices.push(`unknown-param-dropped:${key}`);
+    const m = /^(0|[1-9]\d*)\.([A-Za-z]+)$/.exec(key);
+    if (!m || !(FIELDS as readonly string[]).includes(m[2]) || Number(m[1]) >= n) {
+      notices.push(`unknown-param-dropped:${key}`);
+    }
   }
 
   const scenarios: unknown[] = [];
@@ -95,7 +122,7 @@ export function decodeScenarios(query: string | URLSearchParams): DecodeResult {
         targetNP: num(g('targetNP')),
         extraCopiesBeyondNP5: num(g('extra')),
       },
-      rate: { source: g('rateSource'), valuePerPull: num(g('rate')) },
+      rate: { source: g('rateSource'), valuePerPull: numRate(g('rate')) },
       guaranteeMode: g('guaranteeMode'),
       customGuaranteeOptIn: boolExact(g('optIn')),
       counters: {
@@ -123,7 +150,8 @@ export function decodeScenarios(query: string | URLSearchParams): DecodeResult {
         budgetSource === 'manualPulls'
           ? { source: 'manualPulls', manualPulls: num(g('manualPulls')) }
           : budgetSource === 'wallet'
-            ? { source: 'wallet' }
+            ? // Pass manualPulls through so the validator can reject it in wallet mode.
+              { source: 'wallet', manualPulls: num(g('manualPulls')) }
             : { source: budgetSource },
       spendPolicy: g('spend'),
       rulesetId: g('ruleset'),

@@ -100,8 +100,28 @@ export function evaluate(scenario: Scenario, ruleset: Ruleset, opts?: { maxSteps
     return { additionalCopies: 0, structural, cdfAt: () => 1, quantile: () => 0, expectedPulls: 0, cdfSeries: cdf };
   }
 
+  // p=0 with no applicable hard pity is provably "never" — a mathematical null,
+  // distinct from a work-budget trip (plan §4 degenerate matrix).
+  if (p === 0 && structural.certainAt === null) {
+    return {
+      additionalCopies: k,
+      structural,
+      cdfAt: () => 0,
+      quantile: (q: number) => (q <= 0 ? 0 : null),
+      expectedPulls: null,
+      cdfSeries: [0],
+    };
+  }
+
+  if (structural.certainAt !== null && structural.certainAt > (opts?.maxSteps ?? DEFAULT_MAX_STEPS)) {
+    throw new WorkBudgetError(`certainAt ${structural.certainAt} exceeds step budget ${opts?.maxSteps ?? DEFAULT_MAX_STEPS}`);
+  }
+
   const liveSpecific =
-    scenario.guaranteeMode === 'specific' && ruleset.pity.scope === 'specific-target' && ruleset.pity.threshold !== null;
+    scenario.guaranteeMode === 'specific' &&
+    ruleset.pity.scope === 'specific-target' &&
+    ruleset.pity.threshold !== null &&
+    ruleset.pity.repeatPolicy !== 'none';
   const threshold = liveSpecific ? (ruleset.pity.threshold as number) : null;
   const once = ruleset.pity.repeatPolicy === 'once-per-lineup';
 
@@ -120,6 +140,7 @@ export function evaluate(scenario: Scenario, ruleset: Ruleset, opts?: { maxSteps
   const maxSteps = opts?.maxSteps ?? DEFAULT_MAX_STEPS;
   const hardStop = certainAt !== null ? certainAt : maxSteps;
 
+  let finished = false;
   for (let n = 1; ; n++) {
     const next = new Map<string, { state: State; prob: number }>();
     const add = (state: State, prob: number) => {
@@ -149,8 +170,20 @@ export function evaluate(scenario: Scenario, ruleset: Ruleset, opts?: { maxSteps
     const sink = [...dist.values()].reduce((acc, e) => (e.state.copies >= k ? acc + e.prob : acc), 0);
     cdf.push(sink);
     if (certainAt === null || n < certainAt) expected += 1 - sink;
-    if (certainAt !== null ? n >= certainAt : sink > 1 - 1e-13) break;
+    if (certainAt !== null ? n >= certainAt : sink > 1 - 1e-13) {
+      finished = true;
+      break;
+    }
     if (n >= hardStop) break;
+  }
+
+  // Never silently truncate: stopping at the step budget with probability mass
+  // still outstanding is a loud WorkBudgetError (plan §4/§5), distinct from a
+  // mathematical null. Saturation (sink > 1 - 1e-13) is the only other exit.
+  if (!finished) {
+    throw new WorkBudgetError(
+      `engine step budget ${maxSteps} exhausted with CDF at ${cdf[cdf.length - 1]} (certainAt=${certainAt})`,
+    );
   }
 
   const expectedPulls: number | null =

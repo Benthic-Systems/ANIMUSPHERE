@@ -83,6 +83,24 @@ describe('daily fixtures F1–F5', () => {
   });
 });
 
+describe('solver edges (audit regressions)', () => {
+  it('nonzero bonus progress b0=9: one single completes the bonus', () => {
+    const b = solveInverse(2, wallet({ sq: 0 }), R, 9);
+    expect(b).toMatchObject({ sqSinglesUsed: 1, sqSpent: 3, countedObtained: 2, bonusPulls: 1 });
+  });
+
+  it('infinite plannedDailyPulls cannot hang the inverse solver (d bounded by R)', () => {
+    const b = solveInverse(11, wallet({ plannedDailyPulls: Number.POSITIVE_INFINITY }), R);
+    expect(b).toMatchObject({ dailyPullsUsed: 11, sqSpent: 11, countedObtained: 11 });
+  });
+
+  it('huge finite plannedDailyPulls does not falsely trip the forward budget', () => {
+    const w = wallet({ sq: 30, paidSq: 30, plannedDailyPulls: 1_000_000 });
+    const f = solveForward(w, R);
+    expect(f.dailyPullsUsed).toBeLessThanOrEqual(30);
+  });
+});
+
 describe('forward/inverse agreement', () => {
   it('forward C ⇒ inverse(C) spends ≤ wallet SQ with same ticket usage', () => {
     const w = wallet({ sq: 120, paidSq: 40, tickets: 25, plannedDailyPulls: 10, dailySlotsRemaining: 10 });

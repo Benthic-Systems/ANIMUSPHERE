@@ -61,7 +61,7 @@ function makeBreakdown(
     sqSpent: 3 * e + d,
     paidSqRequired: d,
     overshoot,
-    dailyAssumesPaidSq: wallet.paidSq === undefined && d > 0,
+    dailyAssumesPaidSq: wallet.paidSq == null && d > 0,
   };
 }
 
@@ -74,10 +74,12 @@ export function solveInverse(
   ruleset: Ruleset,
   b0 = 0,
 ): SpendBreakdown {
-  const dCap = dailyCap(wallet);
+  // d > R can never win (the feasible d=R candidate costs R SQ), so bound the
+  // daily loop by R: this also makes an infinite daily cap finite and safe.
+  const dCap = Math.min(dailyCap(wallet), Math.max(R, 0));
   const tMax = wallet.tickets;
   const eMax = Math.max(R, 0); // R SQ singles alone always reach R counted
-  const combos = (tMax + 1) * (dCap === Number.POSITIVE_INFINITY ? 1 : dCap + 1) * (eMax + 1);
+  const combos = (tMax + 1) * (dCap + 1) * (eMax + 1);
   if (!Number.isFinite(combos) || combos > SEARCH_BUDGET) {
     throw new WorkBudgetError(`inverse solver search space too large (${combos})`);
   }
@@ -109,9 +111,11 @@ export function solveInverse(
 
 /** Maximum counted summons a wallet buys. Tie-breaks per plan §3. */
 export function solveForward(wallet: WalletLike, ruleset: Ruleset, b0 = 0): SpendBreakdown {
-  const dCap = dailyCap(wallet);
   const tMax = wallet.tickets;
-  const combos = (tMax + 1) * (dCap === Number.POSITIVE_INFINITY ? 1 : dCap + 1) * (Math.floor(wallet.sq / 3) + 2);
+  // Budget estimate from the ACTUAL loop bounds (d is also capped by wallet SQ).
+  const dBound = Math.min(dailyCap(wallet), wallet.sq);
+  const eBound = Math.floor(wallet.sq / 3);
+  const combos = (tMax + 1) * (dBound + 1) * (eBound + 1);
   if (!Number.isFinite(combos) || combos > SEARCH_BUDGET) {
     throw new WorkBudgetError(`forward solver search space too large (${combos})`);
   }
@@ -127,7 +131,7 @@ export function solveForward(wallet: WalletLike, ruleset: Ruleset, b0 = 0): Spen
     if (a.dailyPullsUsed !== b.dailyPullsUsed) return a.dailyPullsUsed < b.dailyPullsUsed;
     return a.sqSinglesUsed < b.sqSinglesUsed;
   };
-  const dLimit = Math.min(dCap, wallet.sq);
+  const dLimit = Math.min(dailyCap(wallet), wallet.sq);
   for (let t = 0; t <= tMax; t++) {
     for (let d = 0; d <= dLimit; d++) {
       const eLimit = Math.floor((wallet.sq - d) / 3);

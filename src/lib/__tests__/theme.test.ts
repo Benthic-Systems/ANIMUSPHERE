@@ -1,7 +1,10 @@
-import { readFileSync } from 'node:fs';
+import { readFileSync, readdirSync } from 'node:fs';
+import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 
-// Plan §6: CI asserts >= 7:1 contrast for every token x surface pair actually rendered.
+// Plan §6: CI asserts >= 7:1 contrast for every token x surface pair actually rendered,
+// and grep-bans literal 330/900/0.8% + banned phrases in markup copy (values come
+// from ruleset data in lib/, which is exempt).
 
 function luminance(hex: string): number {
   const c = [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16) / 255);
@@ -13,6 +16,12 @@ function ratio(a: string, b: string): number {
   return (l1 + 0.05) / (l2 + 0.05);
 }
 
+function walk(dir: string): string[] {
+  return readdirSync(dir, { withFileTypes: true }).flatMap((e) =>
+    e.isDirectory() ? walk(join(dir, e.name)) : [join(dir, e.name)],
+  );
+}
+
 describe('theme tokens', () => {
   const css = readFileSync(new URL('../../styles/global.css', import.meta.url), 'utf8');
   const token = (name: string) => {
@@ -21,19 +30,31 @@ describe('theme tokens', () => {
     return m[1];
   };
 
-  it('every rendered text token pair meets 7:1', () => {
-    const surfaces = [token('bg'), token('surface')];
-    for (const fg of ['ink', 'muted']) {
-      for (const bg of surfaces) {
-        expect(ratio(token(fg), bg), `${fg} on ${bg}`).toBeGreaterThanOrEqual(7);
+  it('every rendered token x surface pair meets 7:1', () => {
+    for (const fg of ['ink', 'muted', 'gold', 'focus']) {
+      for (const bg of ['bg', 'surface']) {
+        expect(ratio(token(fg), token(bg)), `${fg} on ${bg}`).toBeGreaterThanOrEqual(7);
       }
     }
   });
+});
 
-  it('no literal 330 / 900 in page markup copy (grep discipline, plan §6)', () => {
-    const astro = readFileSync(new URL('../../pages/index.astro', import.meta.url), 'utf8');
-    // The footer legitimately avoids numerals entirely; the title/description avoid 330/900.
-    expect(astro).not.toMatch(/\b330\b/);
-    expect(astro).not.toMatch(/\b900\b/);
+describe('markup copy guardrails', () => {
+  const srcDir = new URL('../../', import.meta.url).pathname.replace(/^\/([A-Za-z]:)/, '$1');
+  const markupFiles = walk(srcDir).filter((f) => f.endsWith('.astro') || f.endsWith('.svelte'));
+
+  it('finds the markup files', () => {
+    expect(markupFiles.length).toBeGreaterThanOrEqual(2);
+  });
+
+  it('no literal 330 / 900 / 0.8% or banned phrases in markup copy', () => {
+    const bannedSubstrings = ['330', '900', '0.8%'];
+    const bannedPhrases = ['close approximat', 'cheapest', 'optimally priced', 'does not affect ssr odds'];
+    for (const file of markupFiles) {
+      const text = readFileSync(file, 'utf8');
+      for (const b of bannedSubstrings) expect(text, `${file} contains ${b}`).not.toContain(b);
+      const lower = text.toLowerCase();
+      for (const p of bannedPhrases) expect(lower, `${file} contains "${p}"`).not.toContain(p);
+    }
   });
 });

@@ -8,6 +8,9 @@
   --muted: #a8b2c6;
   --gold: #d9b45b;
   --focus: #ffd97a;
+  /* Shared skeleton/island placeholder height (Phase 0 scaffold; the real
+     Phase 1 interface defines its own measured height and replaces this). */
+  --scaffold-height: 9rem;
   color-scheme: dark;
 }
 
@@ -37,9 +40,9 @@ h1, .display {
 
 /* Fallback skeleton lives in Astro-shell markup OUTSIDE the Svelte island
    (plan §7): a never-mounted client-only component cannot render its own
-   no-JS fallback. Removed by the island on mount; final dimensions reserved. */
+   no-JS fallback. Removed by the island on mount; reserves --scaffold-height. */
 [data-shell-skeleton] {
-  min-height: 320px;
+  min-height: var(--scaffold-height);
   border: 1px solid var(--gold);
   border-radius: 12px;
   background: var(--surface);

@@ -17,8 +17,19 @@ export type ResolveResult =
   | { ok: true; scenario: Scenario }
   | { ok: false; reason: string };
 
-let mintCounter = 0;
-const defaultMint = () => `minted-${++mintCounter}`;
+const defaultMint = () => globalThis.crypto.randomUUID();
+
+/** Mint an ID guaranteed distinct from every scope ID already in play. */
+function mintFresh(used: Set<string>, mintId: () => string): string | null {
+  for (let attempt = 0; attempt < 5; attempt++) {
+    const id = mintId();
+    if (typeof id === 'string' && id.trim().length >= 1 && id.trim().length <= 64 && !used.has(id)) {
+      used.add(id);
+      return id;
+    }
+  }
+  return null;
+}
 
 export function resolveCarriedException(
   prev: Scenario,
@@ -64,6 +75,11 @@ export function resolveCarriedException(
   out.scope.transition = 'carried-exception';
   out.scope.continuityExceptionId = exceptionId;
 
+  const used = new Set([
+    prev.scope.pityScopeId, prev.scope.bonusScopeId, prev.scope.dailyScopeId,
+    next.scope.pityScopeId, next.scope.bonusScopeId, next.scope.dailyScopeId,
+  ]);
+
   // Preserved counters: inherit scope IDs and counter values from prev.
   // Non-preserved: mint new scope IDs and canonicalise counters to 0/false.
   if (preserved.has('pity')) {
@@ -71,7 +87,9 @@ export function resolveCarriedException(
     out.counters.pityDone = prev.counters.pityDone;
     out.counters.guaranteeUsed = prev.counters.guaranteeUsed;
   } else {
-    out.scope.pityScopeId = mintId();
+    const id = mintFresh(used, mintId);
+    if (id === null) return reject('mint-collision');
+    out.scope.pityScopeId = id;
     out.counters.pityDone = 0;
     out.counters.guaranteeUsed = false;
   }
@@ -79,10 +97,48 @@ export function resolveCarriedException(
     out.scope.bonusScopeId = prev.scope.bonusScopeId;
     out.counters.bonusProgress = prev.counters.bonusProgress;
   } else {
-    out.scope.bonusScopeId = mintId();
+    const id = mintFresh(used, mintId);
+    if (id === null) return reject('mint-collision');
+    out.scope.bonusScopeId = id;
     out.counters.bonusProgress = 0;
   }
-  out.scope.dailyScopeId = preserved.has('daily') ? prev.scope.dailyScopeId : mintId();
+  if (preserved.has('daily')) {
+    out.scope.dailyScopeId = prev.scope.dailyScopeId;
+  } else {
+    const id = mintFresh(used, mintId);
+    if (id === null) return reject('mint-collision');
+    out.scope.dailyScopeId = id;
+  }
 
+  return { ok: true, scenario: out };
+}
+
+/**
+ * Badge [Reset counters to a new scope] action (plan §5): preserve `kind`,
+ * set transition='reset-new-scope', mint new pity/bonus/daily scope IDs,
+ * zero pityDone/bonusProgress, guaranteeUsed=false, clear the exception ID.
+ * `plannedDailyPulls` is never auto-locked and is left untouched. The caller
+ * strips any `carried-exception-asserted:*` assumption when re-deriving results
+ * from the reset scenario (validation of the reset snapshot emits none).
+ */
+export function resetToNewScope(
+  scenario: Scenario,
+  opts?: { mintId?: () => string },
+): { ok: true; scenario: Scenario } | { ok: false; reason: string } {
+  const mintId = opts?.mintId ?? defaultMint;
+  const out: Scenario = structuredClone(scenario);
+  const used = new Set([scenario.scope.pityScopeId, scenario.scope.bonusScopeId, scenario.scope.dailyScopeId]);
+  const pity = mintFresh(used, mintId);
+  const bonus = mintFresh(used, mintId);
+  const daily = mintFresh(used, mintId);
+  if (pity === null || bonus === null || daily === null) return { ok: false, reason: 'mint-collision' };
+  out.scope.transition = 'reset-new-scope';
+  out.scope.pityScopeId = pity;
+  out.scope.bonusScopeId = bonus;
+  out.scope.dailyScopeId = daily;
+  delete out.scope.continuityExceptionId;
+  out.counters.pityDone = 0;
+  out.counters.bonusProgress = 0;
+  out.counters.guaranteeUsed = false;
   return { ok: true, scenario: out };
 }

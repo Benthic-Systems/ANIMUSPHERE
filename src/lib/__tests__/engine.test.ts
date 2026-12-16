@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
-import { evaluate, structuralCertainty } from '../engine';
+import { evaluate, structuralCertainty, WorkBudgetError } from '../engine';
 import { RULESET_NA_2026_07_04 } from '../rulesets';
-import { makeScenario, TOY_RULESET } from './fixtures';
+import { makeScenario, ONCE_RULESET, TOY_RULESET } from './fixtures';
 
 const ANCHORS: Record<number, { q: number[]; expected: number; worst: number }> = {
   1: { q: [87, 173, 287, 330, 330], expected: 116.174, worst: 330 },
@@ -81,6 +81,85 @@ describe('toy ruleset (kernel not solo-fused)', () => {
     expect(r.structural.certainAt).toBe(5);
     expect(r.quantile(0.99)).toBe(5);
     expect(r.quantile(0.5)).toBe(1);
+  });
+});
+
+describe('once-per-lineup DP spent transition (evaluate-level)', () => {
+  const onceScenario = (c0: number, k: number) =>
+    makeScenario({
+      rulesetId: 'toy-once-per-lineup',
+      target: { kind: 'ssr-servant', currentNP: 0, targetNP: k },
+      counters: { pityDone: c0, bonusProgress: 0, guaranteeUsed: false },
+    });
+
+  it('unused c0=329 k=2: first copy forced at 1, second geometric', () => {
+    const r = evaluate(onceScenario(329, 2), ONCE_RULESET);
+    expect(r.structural.certainAt).toBeNull();
+    expect(r.quantile(0.5)).toBe(88);
+    expect(r.expectedPulls).toBeCloseTo(126, 6);
+  });
+
+  it('unused c0=0 k=2: natural first hit spends the guarantee', () => {
+    const r = evaluate(onceScenario(0, 2), ONCE_RULESET);
+    expect(r.expectedPulls).toBeCloseTo(241.174, 3);
+  });
+
+  it('used c0 canonical cell: no finite bound, first copy geometric', () => {
+    const s = onceScenario(0, 1);
+    s.counters.guaranteeUsed = true;
+    const r = evaluate(s, ONCE_RULESET);
+    expect(r.structural.certainAt).toBeNull();
+    expect(r.expectedPulls).toBeCloseTo(125, 6);
+  });
+});
+
+describe('degenerate rates at evaluate level', () => {
+  it('p=0 repeatable k=2: deterministic at 660', () => {
+    const s = makeScenario({
+      target: { kind: 'ssr-servant', currentNP: 0, targetNP: 2 },
+      rate: { source: 'custom', valuePerPull: 0 },
+    });
+    const r = evaluate(s, RULESET_NA_2026_07_04);
+    expect(r.expectedPulls).toBe(660);
+    expect(r.quantile(0.5)).toBe(660);
+  });
+
+  it('p=0 none: mathematical never (nulls, not a budget throw)', () => {
+    const s = makeScenario({ guaranteeMode: 'none', rate: { source: 'custom', valuePerPull: 0 } });
+    const r = evaluate(s, RULESET_NA_2026_07_04);
+    expect(r.expectedPulls).toBeNull();
+    expect(r.quantile(0.5)).toBeNull();
+    expect(r.quantile(1)).toBeNull();
+    expect(r.cdfAt(100)).toBe(0);
+  });
+
+  it('p=1 none k=5: certain at 5 (rate-one)', () => {
+    const s = makeScenario({
+      guaranteeMode: 'none',
+      rate: { source: 'custom', valuePerPull: 1 },
+      target: { kind: 'ssr-servant', currentNP: 0, targetNP: 5 },
+    });
+    const r = evaluate(s, RULESET_NA_2026_07_04);
+    expect(r.expectedPulls).toBe(5);
+    expect(r.quantile(0.5)).toBe(5);
+    expect(r.structural.guaranteeBasis).toBe('rate-one');
+  });
+
+  it('tiny valid custom rate trips the loud budget instead of truncating silently', () => {
+    const s = makeScenario({ guaranteeMode: 'none', rate: { source: 'custom', valuePerPull: 0.0001 } });
+    expect(() => evaluate(s, RULESET_NA_2026_07_04)).toThrow(WorkBudgetError);
+  });
+
+  it('p=0.99 k=5 saturation fixture: certainAt null, quantile(1) null', () => {
+    const s = makeScenario({
+      guaranteeMode: 'none',
+      rate: { source: 'custom', valuePerPull: 0.99 },
+      target: { kind: 'ssr-servant', currentNP: 0, targetNP: 5 },
+    });
+    const r = evaluate(s, RULESET_NA_2026_07_04);
+    expect(r.structural.certainAt).toBeNull();
+    expect(r.quantile(1)).toBeNull();
+    expect(r.cdfAt(14)).toBeGreaterThan(0.999999);
   });
 });
 
