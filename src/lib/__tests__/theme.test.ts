@@ -66,7 +66,7 @@ describe('markup copy guardrails', () => {
       expect(readFileSync(file, 'utf8'), file).not.toContain(phrase);
     }
     // No em dashes in the user-visible copy builders either.
-    for (const rel of ['../copy.ts', '../result.ts']) {
+    for (const rel of ['../copy.ts', '../result.ts', '../compare.ts', '../chart.ts']) {
       const text = readFileSync(new URL(rel, import.meta.url), 'utf8');
       expect(text, rel).not.toContain('—');
     }

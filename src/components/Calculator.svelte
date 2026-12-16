@@ -19,8 +19,9 @@
   import { evaluate, structuralCertainty, WorkBudgetError, type EvaluateResult } from '../lib/engine';
   import { resetToNewScope } from '../lib/resolver';
   import { buildChartModel, renderChartSvg } from '../lib/chart';
+  import { buildComparison, deltaText, summarizeDifferences } from '../lib/compare';
   import { guardedReplacementQuery, queriesEqual, replacementQuery, urlWithScenarios } from '../lib/urlSync';
-  import type { Scenario } from '../lib/types';
+  import type { Scenario, ValidationResult } from '../lib/types';
   import Panel from './Panel.svelte';
   import Field from './Field.svelte';
   import Stepper from './Stepper.svelte';
@@ -80,6 +81,8 @@
   // plan; failed imports keep the old plan on screen but must not inherit
   // its carried-exception wording.
   let bannerIsCarried = $state(false);
+  // Which shown plan the carried banner's Reset acts on (per-plan reset).
+  let bannerResetTarget = $state<'A' | 'B' | null>(null);
   let copied = $state(false);
   let linkCopied = $state(false);
   let liveText = $state('');
@@ -88,13 +91,49 @@
   // Non-reactive sync bookkeeping (read inside effects/handlers only).
   // Extra scenarios from a multi-plan link, re-encoded verbatim-validated so
   // write-back never truncates the link to the first plan.
-  let preservedExtras: Scenario[] = [];
+  let preservedExtras = $state<Scenario[]>([]);
   // Incoming URL that cannot be fully represented here (unhydratable link or
   // unshowable extras): while the on-screen plan is still the untouched one,
   // the writer must leave that URL exactly as it arrived.
   let protectedQuery: string | null = null;
   let protectedEncoding: string | null = null;
   let lastSeenSearch = '';
+
+  // Plan B comparison state (Phase 3): independent scalars mirroring Plan A,
+  // plus its own imported identity snapshot. Plan B starts as a copy of
+  // Plan A; the two plans are alternatives, never combined.
+  let compareMode = $state(false);
+  let bInitialized = $state(false);
+  let regionIdB = $state(NA_ID);
+  let rateModeB = $state<'preset' | 'custom'>('preset');
+  let customRateStrB = $state('');
+  let hypotheticalB = $state(false);
+  let currentNPB = $state(0);
+  let targetNPB = $state(1);
+  let extraCopiesB = $state(0);
+  let pityModeB = $state<'done' | 'remaining'>('done');
+  let pityDoneStrB = $state('0');
+  let remainingStrB = $state('');
+  let bonusStrB = $state('0');
+  let sqStrB = $state('300');
+  let ticketsStrB = $state('0');
+  let paidKnownB = $state(false);
+  let paidSqStrB = $state('');
+  let plannedDailyStrB = $state('0');
+  let slotsKnownB = $state(false);
+  let dailySlotsStrB = $state('');
+  let budgetModeB = $state<'wallet' | 'manualPulls'>('wallet');
+  let manualPullsStrB = $state('100');
+  let guaranteeOverrideB = $state<'specific' | 'none' | null>(null);
+  let bIdentity = $state({
+    kind: 'currentLineup' as Scenario['kind'],
+    transition: 'fresh' as Scenario['scope']['transition'],
+    exceptionId: undefined as string | undefined,
+    guaranteeUsed: false,
+    label: undefined as string | undefined,
+    endsOn: undefined as string | undefined,
+    scopeIds: { pity: 'pity-scope-main', bonus: 'bonus-scope-main', daily: 'daily-scope-main', lineup: 'na-2026-07-04-solo-ssr', period: 'current' },
+  });
 
   const parseIntStrict = (v: string): number => (/^\d+$/.test(v.trim()) ? Number(v.trim()) : NaN);
   const fmt = (n: number) => Math.round(n).toLocaleString('en-US');
@@ -130,6 +169,36 @@
     const done = effectivePityMode === 'done' ? parseIntStrict(pityDoneStr) : threshold - parseIntStrict(remainingStr);
     return Number.isFinite(done) && done >= 0 && done < threshold ? done : null;
   });
+
+  // Plan B derivations (same rules as Plan A, B values).
+  const rulesetB = $derived(getRuleset(regionIdB) ?? RULESETS[0]);
+  const thresholdB = $derived(rulesetB.pity.threshold ?? 0);
+  const derivedGuaranteeModeB = $derived(rateModeB === 'preset' ? 'specific' : hypotheticalB ? 'specific' : 'none');
+  const guaranteeModeB = $derived(guaranteeOverrideB ?? derivedGuaranteeModeB);
+  const rateValueB = $derived.by(() => {
+    if (rateModeB === 'preset') return rulesetB.rates.soloSSR;
+    const pct = parseCustomPct(customRateStrB);
+    return Number.isFinite(pct) ? pct / 100 : NaN;
+  });
+  const customPctB = $derived(rateModeB === 'custom' ? parseCustomPct(customRateStrB) : NaN);
+  const pityApplicableB = $derived.by(() => {
+    const c0parsed = pityModeB === 'remaining' ? thresholdB - parseIntStrict(remainingStrB) : parseIntStrict(pityDoneStrB);
+    return structuralCertainty({
+      p: Number.isFinite(rateValueB) ? rateValueB : 0,
+      threshold: rulesetB.pity.threshold,
+      repeatPolicy: rulesetB.pity.repeatPolicy,
+      pityScope: rulesetB.pity.scope,
+      guaranteeMode: guaranteeModeB,
+      k: Math.max(targetNPB - currentNPB, 0) + extraCopiesB,
+      c0: Number.isFinite(c0parsed) ? c0parsed : 0,
+      guaranteeUsed: bIdentity.guaranteeUsed,
+    }).specificFirstCopyApplies;
+  });
+  const effectivePityModeB = $derived(pityApplicableB ? pityModeB : 'done');
+  const canonicalDoneDisplayB = $derived.by(() => {
+    const done = effectivePityModeB === 'done' ? parseIntStrict(pityDoneStrB) : thresholdB - parseIntStrict(remainingStrB);
+    return Number.isFinite(done) && done >= 0 && done < thresholdB ? done : null;
+  });
   const descFor = (id: string, hasHint: boolean, hasError: boolean): string | undefined => {
     const parts: string[] = [];
     if (hasHint) parts.push(`${id}-hint`);
@@ -137,6 +206,7 @@
     return parts.length > 0 ? parts.join(' ') : undefined;
   };
   const noticeText = (n: string): string => {
+    if (n.startsWith('Plan B: ')) return `Plan B: ${noticeText(n.slice('Plan B: '.length))}`;
     if (n.startsWith('unknown-param-dropped:')) return 'Some link settings were ignored.';
     if (n.startsWith('duplicate-param-dropped:')) return 'A repeated link setting was ignored.';
     if (n === 'unknown-codec-version') return 'This link uses a newer format this version cannot read safely.';
@@ -207,22 +277,75 @@
     } as Scenario;
   }
 
+  function buildScenarioInputB(): Scenario {
+    const pityDone =
+      effectivePityModeB === 'done' ? parseIntStrict(pityDoneStrB) : thresholdB - parseIntStrict(remainingStrB);
+    const rateSource = rateModeB === 'preset' ? 'preset:solo-ssr' : 'custom';
+    const manual = budgetModeB === 'manualPulls';
+    const mSq = retainedInt(sqStrB) ?? 0;
+    const mPaid = retainedInt(paidSqStrB);
+    const mSlots = retainedInt(dailySlotsStrB);
+    return {
+      version: 1,
+      kind: bIdentity.kind,
+      ...(bIdentity.label !== undefined ? { label: bIdentity.label } : {}),
+      target: { kind: 'ssr-servant', currentNP: currentNPB, targetNP: targetNPB, extraCopiesBeyondNP5: extraCopiesB },
+      rate: { source: rateSource, valuePerPull: rateValueB },
+      guaranteeMode: guaranteeModeB,
+      ...(rateModeB === 'custom' && hypotheticalB ? { customGuaranteeOptIn: true } : {}),
+      counters: { pityDone, bonusProgress: parseIntStrict(bonusStrB), guaranteeUsed: bIdentity.guaranteeUsed },
+      scope: {
+        lineupId: bIdentity.scopeIds.lineup,
+        pityScopeId: bIdentity.scopeIds.pity,
+        bonusScopeId: bIdentity.scopeIds.bonus,
+        dailyScopeId: bIdentity.scopeIds.daily,
+        displayPeriodId: bIdentity.scopeIds.period,
+        transition: bIdentity.transition,
+        ...(bIdentity.exceptionId !== undefined ? { continuityExceptionId: bIdentity.exceptionId } : {}),
+      },
+      wallet: manual
+        ? {
+            sq: mSq,
+            ...(paidKnownB && mPaid !== undefined && mPaid <= mSq ? { paidSq: mPaid } : {}),
+            tickets: retainedInt(ticketsStrB) ?? 0,
+            plannedDailyPulls: retainedInt(plannedDailyStrB) ?? 0,
+            ...(slotsKnownB && mSlots !== undefined ? { dailySlotsRemaining: mSlots } : {}),
+          }
+        : {
+            sq: parseIntStrict(sqStrB),
+            ...(paidKnownB ? { paidSq: parseIntStrict(paidSqStrB) } : {}),
+            tickets: parseIntStrict(ticketsStrB),
+            plannedDailyPulls: parseIntStrict(plannedDailyStrB),
+            ...(slotsKnownB ? { dailySlotsRemaining: parseIntStrict(dailySlotsStrB) } : {}),
+          },
+      budget: manual ? { source: 'manualPulls', manualPulls: parseIntStrict(manualPullsStrB) } : { source: 'wallet' },
+      spendPolicy: 'ticketsFirst',
+      rulesetId: regionIdB,
+      ...(bIdentity.endsOn !== undefined ? { endsOn: bIdentity.endsOn } : {}),
+    } as Scenario;
+  }
+
   // Memoised engine evaluation: wallet-only keystrokes reuse the DP result
   // (keyed by engine inputs only) instead of recomputing it per character.
-  let evalCacheKey = '';
-  let evalCacheValue: EvaluateResult | null = null;
-  function evaluatedFor(scenario: Scenario): EvaluateResult {
+  // One cache slot per plan so A/B alternating never thrashes.
+  const evalCaches: Record<'A' | 'B', { key: string; value: EvaluateResult | null }> = {
+    A: { key: '', value: null },
+    B: { key: '', value: null },
+  };
+  function evaluatedFor(scenario: Scenario, rs: typeof ruleset, slot: 'A' | 'B'): EvaluateResult {
     const key = JSON.stringify([
+      rs.id,
       scenario.target.currentNP, scenario.target.targetNP, scenario.target.extraCopiesBeyondNP5,
       scenario.rate.valuePerPull, scenario.guaranteeMode,
       scenario.counters.pityDone, scenario.counters.guaranteeUsed,
-      ruleset.pity.threshold, ruleset.pity.repeatPolicy, ruleset.pity.scope,
+      rs.pity.threshold, rs.pity.repeatPolicy, rs.pity.scope,
     ]);
-    if (key !== evalCacheKey || evalCacheValue === null) {
-      evalCacheKey = key;
-      evalCacheValue = evaluate(scenario, ruleset);
+    const cache = evalCaches[slot];
+    if (key !== cache.key || cache.value === null) {
+      cache.key = key;
+      cache.value = evaluate(scenario, rs);
     }
-    return evalCacheValue;
+    return cache.value;
   }
 
   const computed = $derived.by(() => {
@@ -234,7 +357,35 @@
       try {
         result = buildResult(validation.scenario, ruleset, {
           validationNotices: validation.notices,
-          evaluated: evaluatedFor(validation.scenario),
+          evaluated: evaluatedFor(validation.scenario, ruleset, 'A'),
+        });
+      } catch (e) {
+        resultError =
+          e instanceof WorkBudgetError
+            ? 'That wallet is too large to work out here. Try smaller SQ or ticket numbers.'
+            : 'Calculation could not complete for these inputs.';
+      }
+    }
+    return { validation, result, resultError };
+  });
+
+  const computedB = $derived.by(() => {
+    if (!compareMode) {
+      return { validation: { ok: false, notices: [], errors: [] }, result: null, resultError: null } as {
+        validation: ValidationResult;
+        result: AssembledResult | null;
+        resultError: string | null;
+      };
+    }
+    const input = buildScenarioInputB();
+    const validation = validateScenario(input, rulesetB);
+    let result: AssembledResult | null = null;
+    let resultError: string | null = null;
+    if (validation.ok && validation.scenario) {
+      try {
+        result = buildResult(validation.scenario, rulesetB, {
+          validationNotices: validation.notices,
+          evaluated: evaluatedFor(validation.scenario, rulesetB, 'B'),
         });
       } catch (e) {
         resultError =
@@ -272,21 +423,63 @@
     });
   });
 
+  const stripTextB = $derived.by(() => {
+    const r = computedB.result;
+    if (!r || r.forwardCdf === null) return '';
+    return forwardStripText({
+      counted: budgetModeB === 'manualPulls' ? parseIntStrict(manualPullsStrB) : (r.forward?.countedObtained ?? 0),
+      cdf: r.forwardCdf,
+      certainAt: r.structural.certainAt,
+      currentNP: currentNPB,
+      targetNP: targetNPB,
+      additionalCopies: r.additionalCopies,
+      manual: budgetModeB === 'manualPulls',
+    });
+  });
+  const readoutTextB = $derived.by(() => {
+    const r = computedB.result;
+    if (!r) return '';
+    return walletReadoutText({
+      manual: budgetModeB === 'manualPulls',
+      manualPulls: parseIntStrict(manualPullsStrB),
+      ticketsUsed: r.forward?.ticketsUsed,
+      sqSpent: r.forward?.sqSpent,
+      countedObtained: r.forward?.countedObtained,
+      bonusPulls: r.forward?.bonusPulls,
+    });
+  });
+
   $effect(() => {
-    const text = stripText;
+    const text = compareMode && compareModel ? `${stripText} ${compareModel.lines.join(' ')}` : stripText;
     const handle = setTimeout(() => {
       liveText = text;
     }, 600);
     return () => clearTimeout(handle);
   });
 
-  // Chart model over the same evaluate() series the table renders (Phase 2).
+  // Plan B divergence chips (Phase 3): every field group that differs from
+  // Plan A, labelled in plain words.
+  const bDiffLines = $derived.by(() => {
+    if (!compareMode) return [];
+    const a = computed.validation.scenario;
+    const b = computedB.validation.scenario;
+    if (!a || !b) return [];
+    return summarizeDifferences(a, b);
+  });
+
+  const compareModel = $derived.by(() => {
+    if (!compareMode || !computed.result || !computedB.result) return null;
+    return buildComparison(computed.result, computedB.result);
+  });
+
+  // Chart model over the same evaluate() series the table renders (Phase 2);
+  // in compare mode both plans overlay as two labelled series (Phase 3).
   const chartModel = $derived.by(() => {
     const r = computed.result;
-    if (!r || r.additionalCopies === 0) return null;
-    return buildChartModel([
-      {
-        label: r.scenario.label,
+    const inputs: Parameters<typeof buildChartModel>[0][number][] = [];
+    if (r && r.additionalCopies > 0) {
+      inputs.push({
+        label: compareMode ? 'Plan A' : r.scenario.label,
         cdfSeries: r.cdfSeries,
         quantiles: r.quantiles,
         expectedPulls: r.expectedPulls,
@@ -294,8 +487,23 @@
         guaranteeBasis: r.structural.guaranteeBasis,
         firstCopyPityGuaranteedAt: r.structural.firstCopyPityGuaranteedAt,
         additionalCopies: r.additionalCopies,
-      },
-    ]);
+      });
+    }
+    const rb = computedB.result;
+    if (compareMode && rb && rb.additionalCopies > 0) {
+      inputs.push({
+        label: 'Plan B',
+        cdfSeries: rb.cdfSeries,
+        quantiles: rb.quantiles,
+        expectedPulls: rb.expectedPulls,
+        certainAt: rb.structural.certainAt,
+        guaranteeBasis: rb.structural.guaranteeBasis,
+        firstCopyPityGuaranteedAt: rb.structural.firstCopyPityGuaranteedAt,
+        additionalCopies: rb.additionalCopies,
+      });
+    }
+    if (inputs.length === 0) return null;
+    return buildChartModel(inputs);
   });
   const chartSvg = $derived(chartModel ? renderChartSvg(chartModel) : '');
 
@@ -308,6 +516,26 @@
     }
   }
 
+  /**
+   * The one writer array for every encode site (effect, copy link, popstate
+   * guard, protection snapshot): Plan A, Plan B when comparing, then any
+   * preserved extra plans beyond those two (indices stay disjoint, so a
+   * stored link is never truncated or shifted on load). Null while a shown
+   * plan is invalid: the writer then holds the last good URL.
+   */
+  function writerArray(): Scenario[] | null {
+    const a = computed.validation.scenario;
+    if (!a) return null;
+    const list: Scenario[] = [a];
+    if (compareMode) {
+      const b = computedB.validation.scenario;
+      if (!b) return null;
+      list.push(b);
+    }
+    list.push(...preservedExtras);
+    return list;
+  }
+
   // Share-link write-back (Phase 2): the single replaceState writer. Only a
   // validated scenario is ever encoded, so half-typed values keep the last
   // good URL. Equality short-circuit lives in urlSync; popstate below is
@@ -316,12 +544,16 @@
     if (!hydrated) return;
     const scenario = computed.validation.scenario;
     if (!scenario) return;
-    const all = [scenario, ...preservedExtras];
+    const all = writerArray();
+    if (!all) return;
     // Protected import: leave the incoming URL untouched while the on-screen
     // plan is still the untouched one (first genuine edit ends protection).
+    // Recomputed fresh at fire time, so protection and Plan B validity are
+    // rechecked against the state when the timer actually writes.
     if (safeGuardedQuery(all) === null) return;
     const handle = setTimeout(() => {
-      const next = safeGuardedQuery([scenario, ...preservedExtras]);
+      const fresh = writerArray();
+      const next = fresh ? safeGuardedQuery(fresh) : null;
       if (next !== null) {
         history.replaceState(null, '', `${window.location.pathname}?${next}${window.location.hash}`);
         lastSeenSearch = window.location.search;
@@ -330,9 +562,9 @@
     return () => clearTimeout(handle);
   });
 
-  const errorText = (code: string): string => {
+  const errorText = (code: string, pityThreshold: number = threshold): string => {
     const map: Record<string, string> = {
-      'pityDone-invalid': `Enter a whole number below ${threshold}. At ${threshold} the guaranteed copy should already have triggered. Check Summon History.`,
+      'pityDone-invalid': `Enter a whole number below ${pityThreshold}. At ${pityThreshold} the guaranteed copy should already have triggered. Check Summon History.`,
       'bonusProgress-invalid': 'Enter a whole number from 0 to 9.',
       'sq-invalid': 'Enter a whole number of 0 or more.',
       'tickets-invalid': 'Enter a whole number of 0 or more.',
@@ -352,6 +584,10 @@
 
   function fieldError(code: string): string | undefined {
     return computed.validation.errors.includes(code) ? errorText(code) : undefined;
+  }
+
+  function fieldErrorB(code: string): string | undefined {
+    return computedB.validation.errors.includes(code) ? errorText(code, thresholdB) : undefined;
   }
 
   function adjustPity(delta: number) {
@@ -398,7 +634,144 @@
     guaranteeOverride = null;
   }
 
-  function onRateKeydown(e: KeyboardEvent) {
+  function setRegionB(next: string) {
+    regionIdB = next;
+    guaranteeOverrideB = null;
+    bIdentity.scopeIds.lineup = `${next}-solo-ssr`;
+    const done = parseIntStrict(pityDoneStrB);
+    if (Number.isFinite(done) && done >= 0 && done < thresholdB) remainingStrB = String(thresholdB - done);
+  }
+  function setRateModeB(next: 'preset' | 'custom') {
+    rateModeB = next;
+    guaranteeOverrideB = null;
+  }
+  function setHypotheticalB(v: boolean) {
+    hypotheticalB = v;
+    guaranteeOverrideB = null;
+  }
+
+  function adjustPityB(delta: number) {
+    if (effectivePityModeB === 'done') {
+      const cur = parseIntStrict(pityDoneStrB);
+      const base = Number.isFinite(cur) ? cur : 0;
+      pityDoneStrB = String(Math.min(Math.max(base + delta, 0), thresholdB - 1));
+    } else {
+      const cur = parseIntStrict(remainingStrB);
+      const base = Number.isFinite(cur) ? cur : thresholdB;
+      remainingStrB = String(Math.min(Math.max(base + delta, 1), thresholdB));
+    }
+  }
+  function resetPityB() {
+    pityDoneStrB = '0';
+    if (thresholdB > 0) remainingStrB = String(thresholdB);
+  }
+  /**
+   * Start Plan B as a new banner (Phase 3): fresh scope IDs and zeroed
+   * counters via the resolver, kind becomes newLineup. This is the only
+   * action that locks counters; merely comparing never carries pity.
+   */
+  function startBAsNewBanner() {
+    const snapshot = computedB.validation.scenario ?? buildScenarioInputB();
+    const r = resetToNewScope(snapshot, { mintId: () => globalThis.crypto.randomUUID() });
+    if (!r.ok) return;
+    hydrateSecond({ ...r.scenario, kind: 'newLineup' });
+  }
+  /** Stop comparing. Extra plans beyond the shown two drop with B, disclosed in the UI. */
+  function stopCompare() {
+    compareMode = false;
+    preservedExtras = [];
+  }
+  function setPityModeB(next: 'done' | 'remaining') {
+    if (next === 'remaining') {
+      const done = parseIntStrict(pityDoneStrB);
+      if (Number.isFinite(done) && done >= 0 && done < thresholdB) remainingStrB = String(thresholdB - done);
+    } else {
+      const rem = parseIntStrict(remainingStrB);
+      if (Number.isFinite(rem) && rem >= 1 && rem <= thresholdB) pityDoneStrB = String(thresholdB - rem);
+    }
+    pityModeB = next;
+  }
+
+  function initBFromA() {
+    regionIdB = regionId;
+    rateModeB = rateMode;
+    customRateStrB = customRateStr;
+    hypotheticalB = hypothetical;
+    guaranteeOverrideB = guaranteeMode;
+    currentNPB = currentNP;
+    targetNPB = targetNP;
+    extraCopiesB = extraCopies;
+    pityModeB = pityMode;
+    pityDoneStrB = pityDoneStr;
+    remainingStrB = remainingStr;
+    bonusStrB = bonusStr;
+    sqStrB = sqStr;
+    ticketsStrB = ticketsStr;
+    paidKnownB = paidKnown;
+    paidSqStrB = paidSqStr;
+    plannedDailyStrB = plannedDailyStr;
+    slotsKnownB = slotsKnown;
+    dailySlotsStrB = dailySlotsStr;
+    budgetModeB = budgetMode;
+    manualPullsStrB = manualPullsStr;
+    bIdentity = {
+      kind: kindState,
+      transition: transitionState,
+      exceptionId: exceptionIdState,
+      guaranteeUsed: guaranteeUsedState,
+      label: labelState,
+      endsOn: endsOnState,
+      scopeIds: { ...scopeIds },
+    };
+    bInitialized = true;
+  }
+  function enableCompare() {
+    if (!bInitialized) initBFromA();
+    compareMode = true;
+  }
+
+  function hydrateSecond(s: Scenario) {
+    regionIdB = s.rulesetId;
+    rateModeB = s.rate.source === 'custom' ? 'custom' : 'preset';
+    customRateStrB = rateModeB === 'custom' ? String(parseFloat((s.rate.valuePerPull * 100).toPrecision(12))) : '';
+    hypotheticalB = s.customGuaranteeOptIn === true;
+    guaranteeOverrideB = s.guaranteeMode === 'specific' || s.guaranteeMode === 'none' ? s.guaranteeMode : null;
+    currentNPB = s.target.currentNP;
+    targetNPB = s.target.targetNP;
+    extraCopiesB = s.target.extraCopiesBeyondNP5 ?? 0;
+    pityDoneStrB = String(s.counters.pityDone);
+    const rs = getRuleset(s.rulesetId);
+    const t = rs?.pity.threshold ?? 0;
+    remainingStrB = t > 0 ? String(t - s.counters.pityDone) : '';
+    bonusStrB = String(s.counters.bonusProgress);
+    bIdentity = {
+      kind: s.kind,
+      transition: s.scope.transition,
+      exceptionId: s.scope.continuityExceptionId,
+      guaranteeUsed: s.counters.guaranteeUsed,
+      label: s.label,
+      endsOn: s.endsOn,
+      scopeIds: {
+        pity: s.scope.pityScopeId,
+        bonus: s.scope.bonusScopeId,
+        daily: s.scope.dailyScopeId,
+        lineup: s.scope.lineupId,
+        period: s.scope.displayPeriodId,
+      },
+    };
+    sqStrB = String(s.wallet.sq);
+    ticketsStrB = String(s.wallet.tickets);
+    paidKnownB = s.wallet.paidSq !== undefined;
+    paidSqStrB = s.wallet.paidSq === undefined ? '' : String(s.wallet.paidSq);
+    plannedDailyStrB = String(s.wallet.plannedDailyPulls);
+    slotsKnownB = s.wallet.dailySlotsRemaining !== undefined;
+    dailySlotsStrB = s.wallet.dailySlotsRemaining === undefined ? '' : String(s.wallet.dailySlotsRemaining);
+    budgetModeB = s.budget.source;
+    if (s.budget.source === 'manualPulls') manualPullsStrB = String(s.budget.manualPulls);
+    bInitialized = true;
+  }
+
+  function onRateKeydown(e: KeyboardEvent, which: 'A' | 'B' = 'A') {
     const buttons = [...(e.currentTarget as HTMLElement).querySelectorAll<HTMLButtonElement>('[role="radio"]')];
     const idx = buttons.indexOf(e.target as HTMLButtonElement);
     if (idx < 0) return;
@@ -409,7 +782,8 @@
     else if (e.key === 'End') nextIdx = buttons.length - 1;
     if (nextIdx === null) return;
     e.preventDefault();
-    setRateMode(nextIdx === 0 ? 'preset' : 'custom');
+    if (which === 'B') setRateModeB(nextIdx === 0 ? 'preset' : 'custom');
+    else setRateMode(nextIdx === 0 ? 'preset' : 'custom');
     buttons[nextIdx].focus();
   }
 
@@ -468,6 +842,14 @@
 
   const assumptionDisplayLines = $derived(
     computed.result ? assumptionLines(computed.result.assumptionsApplied, ruleset) : [],
+  );
+  const assumptionDisplayLinesB = $derived(
+    compareMode && computedB.result ? assumptionLines(computedB.result.assumptionsApplied, rulesetB) : [],
+  );
+  const bAssumptionsDiffer = $derived(
+    compareMode &&
+      computedB.result !== null &&
+      JSON.stringify(assumptionDisplayLinesB) !== JSON.stringify(assumptionDisplayLines),
   );
 
   const shortfallText = $derived.by(() => {
@@ -528,7 +910,11 @@
   async function copyShareText() {
     const r = computed.result;
     if (!r) return;
-    if (await copyText(buildShareText(r))) {
+    let text = buildShareText(r);
+    if (compareMode && compareModel) {
+      text += `\n\nComparison (Plan B minus Plan A):\n${compareModel.lines.map((l) => `- ${l}`).join('\n')}`;
+    }
+    if (await copyText(text)) {
       copied = true;
       setTimeout(() => {
         copied = false;
@@ -537,12 +923,12 @@
   }
 
   async function copyLink() {
-    const scenario = computed.validation.scenario;
-    if (!scenario) return;
-    // Build the copied link straight from the validated on-screen plan, so
+    // Build the copied link straight from the validated on-screen plans, so
     // it is correct even inside the debounce window and copying never
-    // rewrites a protected incoming link in the address bar.
-    const all = [scenario, ...preservedExtras];
+    // rewrites a protected incoming link in the address bar. While Plan B
+    // is mid-edit (invalid) there is nothing safe to copy: hold.
+    const all = writerArray();
+    if (!all) return;
     let linkUrl: string;
     try {
       linkUrl = urlWithScenarios(window.location.href, all);
@@ -600,8 +986,8 @@
   /** Protect the current URL from write-back while the plan is untouched. */
   function protectUrlWithCurrentPlan() {
     protectedQuery = window.location.search;
-    const sc = computed.validation.scenario;
-    protectedEncoding = sc ? encodeScenarios([sc, ...preservedExtras]) : null;
+    const list = writerArray();
+    protectedEncoding = list ? encodeScenarios(list) : null;
   }
 
   function hydrateFromLocation(): boolean {
@@ -609,6 +995,8 @@
     if (window.location.search.length === 0) {
       importedFromLink = false;
       bannerIsCarried = false;
+      bannerResetTarget = null;
+      compareMode = false;
       importNotices = [];
       importBannerDismissed = true;
       preservedExtras = [];
@@ -622,6 +1010,7 @@
     importBannerDismissed = false;
     importedFromLink = true; // any non-empty query counts as an opened link (incl. n=0)
     bannerIsCarried = false;
+    bannerResetTarget = null;
     preservedExtras = [];
     if (scenarios.length === 0) {
       // Unhydratable link (unknown version/count): show the notices, keep the
@@ -651,26 +1040,44 @@
     hydrate(v.scenario);
     bannerIsCarried = v.scenario.scope.transition === 'carried-exception';
     importNotices.push(...v.notices);
-    // Preserve further plans from a multi-plan link so write-back never
-    // truncates it; extras that cannot be represented protect the URL.
-    const extrasOk: Scenario[] = [];
+    // Plan B promotion (Phase 3): a valid second scenario becomes editable
+    // Plan B verbatim (accrued counters kept); anything beyond it stays
+    // preserved in the link. Indices are disjoint: shown plans first, then
+    // preserved extras, so write-back never truncates or shifts a link.
+    let secondValid: Scenario | null = null;
+    const validatedRest: Scenario[] = [];
     let extrasFailed = false;
-    for (const extraRaw of scenarios.slice(1)) {
-      const erid = (extraRaw as { rulesetId?: string })?.rulesetId;
-      const ers = erid ? getRuleset(erid) : undefined;
-      const ev = ers ? validateScenario(extraRaw, ers) : null;
-      if (ev?.ok && ev.scenario) extrasOk.push(ev.scenario);
-      else extrasFailed = true;
+    const restRaws = scenarios.slice(1);
+    for (let idx = 0; idx < restRaws.length; idx++) {
+      const rawX = restRaws[idx];
+      const xId = (rawX as { rulesetId?: string })?.rulesetId;
+      const xrs = xId ? getRuleset(xId) : undefined;
+      const xv = xrs ? validateScenario(rawX, xrs) : null;
+      if (xv?.ok && xv.scenario) {
+        if (idx === 0) secondValid = xv.scenario;
+        else validatedRest.push(xv.scenario);
+      } else {
+        extrasFailed = true;
+        if (idx === 0 && xv) importNotices.push(...xv.notices.map((n) => `Plan B: ${n}`));
+      }
+    }
+    preservedExtras = validatedRest;
+    if (secondValid) {
+      hydrateSecond(secondValid);
+      compareMode = true;
+      bannerResetTarget = bannerIsCarried ? 'A' : secondValid.scope.transition === 'carried-exception' ? 'B' : null;
+    } else {
+      compareMode = false;
+      bannerResetTarget = bannerIsCarried ? 'A' : null;
+    }
+    if (restRaws.length > 1) {
+      importNotices.push('This link has more than two plans. Only the first two are shown; the rest stay in the link.');
     }
     if (extrasFailed) {
-      // Keep the representable extras; only the unshowable ones are dropped,
-      // and only once the user genuinely edits (protection until then).
-      preservedExtras = extrasOk;
       importNotices.push('This link has extra plans this version cannot show yet.');
       protectedQuery = window.location.search;
-      protectedEncoding = encodeScenarios([v.scenario, ...extrasOk]);
+      protectedEncoding = encodeScenarios([v.scenario, ...(secondValid ? [secondValid] : []), ...validatedRest]);
     } else {
-      preservedExtras = extrasOk;
       protectedQuery = null;
       protectedEncoding = null;
     }
@@ -689,8 +1096,8 @@
       // Same-document traversals (anchors) keep the search we last saw or
       // wrote; ignore those so typing and focus are never clobbered.
       if (queriesEqual(window.location.search, lastSeenSearch)) return;
-      const current = computed.validation.scenario;
-      if (current && replacementQuery(window.location.search, [current, ...preservedExtras]) === null) return;
+      const list = writerArray();
+      if (list && safeGuardedQuery(list) === null) return;
       hydrateFromLocation();
     };
     window.addEventListener('popstate', onPopstate);
@@ -698,6 +1105,21 @@
   });
 
   function applyBadgeReset() {
+    if (bannerResetTarget === 'B') {
+      const currentB = computedB.validation.scenario;
+      if (!currentB) return;
+      const rb = resetToNewScope(currentB, { mintId: () => globalThis.crypto.randomUUID() });
+      if (!rb.ok) {
+        importNotices = [...importNotices, 'Could not reset the counters. Please try again.'];
+        return;
+      }
+      hydrateSecond(rb.scenario);
+      bannerResetTarget = null;
+      bannerIsCarried = false;
+      importNotices = [];
+      importBannerDismissed = true;
+      return;
+    }
     const current = computed.validation.scenario;
     if (!current) return;
     const r = resetToNewScope(current, { mintId: () => globalThis.crypto.randomUUID() });
@@ -708,6 +1130,7 @@
     hydrate(r.scenario);
     guaranteeOverride = r.scenario.guaranteeMode === 'specific' || r.scenario.guaranteeMode === 'none' ? r.scenario.guaranteeMode : null;
     bannerIsCarried = false;
+    bannerResetTarget = null;
     importNotices = [];
     importBannerDismissed = true;
   }
@@ -747,6 +1170,9 @@
     importBannerDismissed = true;
     importedFromLink = false;
     bannerIsCarried = false;
+    bannerResetTarget = null;
+    compareMode = false;
+    bInitialized = false;
     preservedExtras = [];
     protectedQuery = null;
     protectedEncoding = null;
@@ -762,6 +1188,10 @@
     {#if computed.result}
       <HeadlineStrip text={stripText} />
       <p class="wallet-readout tnum">{readoutText}</p>
+      {#if compareMode && computedB.result}
+        <HeadlineStrip text={`Plan B: ${stripTextB}`} />
+        <p class="wallet-readout tnum">Plan B: {readoutTextB}</p>
+      {/if}
       {#if anyDailyAssumed}
         <p class="field-hint">Daily pulls below include an assumed amount of Paid SQ. Enter your Paid SQ split to be sure.</p>
       {:else if anyDailyUsed}
@@ -784,9 +1214,9 @@
       {#if importedFromLink && importNotices.length === 0}
         <p>These settings came from the link.</p>
       {/if}
-      {#if bannerIsCarried}
+      {#if bannerResetTarget !== null}
         <p>
-          This link claims a carry-over from an earlier banner ({exceptionIdState}). We cannot check it from the link.
+          This link claims a carry-over from an earlier banner ({bannerResetTarget === 'B' ? bIdentity.exceptionId : exceptionIdState}). We cannot check it from the link.
           The counts are used as entered.
         </p>
         <div class="chip-row">
@@ -981,6 +1411,205 @@
         </Field>
       {/if}
           </section>
+          {#if compareMode}
+          <section class="input-section input-section-wide" aria-labelledby="input-planb-title">
+            <h3 class="section-title" id="input-planb-title">Plan B</h3>
+            <p class="field-hint">Plans are alternatives: spend here or there, not both. Plan B starts as a copy of Plan A. Change only the boxes you want to compare. Counts never carry to a new banner.</p>
+            {#if bDiffLines.length > 0}
+              <div class="diff-row">
+                {#each bDiffLines as line (line)}<span class="badge diff-chip">Plan B: {line}</span>{/each}
+              </div>
+            {:else if computed.validation.scenario && computedB.validation.scenario}
+              <p class="field-hint">Plan B is the same as Plan A so far.</p>
+            {/if}
+            <div class="b-fields">
+              <SegmentedControl
+                label="Server"
+                id="server-b"
+                options={[{ value: NA_ID, label: 'North America' }, { value: JP_ID, label: 'Japan' }]}
+                value={regionIdB}
+                onChange={setRegionB}
+              />
+              <div class="radio-cards" role="radiogroup" tabindex={-1} aria-label="Rate Plan B" onkeydown={(e) => onRateKeydown(e, 'B')}>
+                <RadioCard
+                  selected={rateModeB === 'preset'}
+                  tabIndex={rateModeB === 'preset' ? 0 : -1}
+                  title="Featured Servant, only one on the banner"
+                  description={`${rulesetB.rates.soloSSR * 100}% = about 1 in ${Math.round(1 / rulesetB.rates.soloSSR)} pulls`}
+                  onSelect={() => setRateModeB('preset')}
+                />
+                <RadioCard
+                  selected={rateModeB === 'custom'}
+                  tabIndex={rateModeB === 'custom' ? 0 : -1}
+                  title="My own chance"
+                  description="Copy the chance from Summon Details"
+                  onSelect={() => setRateModeB('custom')}
+                />
+              </div>
+              {#if rateModeB === 'custom'}
+                <Field label="Your chance" id="custom-rate-b" error={fieldErrorB('valuePerPull-invalid')}>
+                  <div class="input-suffix">
+                    <input
+                      id="custom-rate-b"
+                      type="text"
+                      inputmode="decimal"
+                      bind:value={customRateStrB}
+                      placeholder={String(rulesetB.rates.soloSSR * 100)}
+                      aria-describedby={descFor('custom-rate-b', false, !!fieldErrorB('valuePerPull-invalid'))}
+                      aria-invalid={!!fieldErrorB('valuePerPull-invalid')}
+                    />
+                    <span class="suffix" aria-hidden="true">%</span>
+                  </div>
+                </Field>
+                {#if Number.isFinite(customPctB) && customPctB > 0}
+                  <p class="field-hint tnum">{customPctB}% = 1 in ~{Math.round(100 / customPctB)} pulls</p>
+                {:else if customPctB === 0}
+                  <p class="field-hint">0% = never hits</p>
+                {/if}
+                {#if Number.isFinite(customPctB) && customPctB > 1}
+                  <p class="field-hint">
+                    Over 1% is unusual. Probably a decimal slip.
+                    <button type="button" class="chip-btn" onclick={() => (customRateStrB = String(customPctB / 10))}>Use {customPctB / 10}%</button>
+                    <button type="button" class="chip-btn" onclick={() => (customRateStrB = String(customPctB / 100))}>Use {customPctB / 100}%</button>
+                  </p>
+                {/if}
+                <label class="checkbox-row">
+                  <input type="checkbox" checked={hypotheticalB} onchange={(e) => setHypotheticalB(e.currentTarget.checked)} />
+                  Pretend there is a guaranteed copy (may not match any real banner)
+                </label>
+                <p class="field-hint">No guaranteed copy is counted for custom chances, unless you tick the box above.</p>
+              {/if}
+              <Stepper label="Copies you own now" id="copies-owned-b" value={currentNPB} min={0} max={5} onChange={(n) => (currentNPB = n)} />
+              <Stepper label="Copies you want" id="target-copies-b" value={targetNPB} min={1} max={5} onChange={(n) => (targetNPB = n)} />
+              {#if targetNPB === 5}
+                <Stepper label="Extra copies past the max" id="extra-copies-b" value={extraCopiesB} min={0} max={5} onChange={(n) => (extraCopiesB = n)} />
+              {/if}
+              {#if fieldErrorB('currentNP-gt-targetNP')}
+                <p class="field-error">{fieldErrorB('currentNP-gt-targetNP')}</p>
+              {/if}
+              {#if fieldErrorB('extraCopiesBeyondNP5-requires-targetNP5')}
+                <p class="field-error">{fieldErrorB('extraCopiesBeyondNP5-requires-targetNP5')}</p>
+              {/if}
+              {#if pityApplicableB}
+                <SegmentedControl
+                  label="Count pulls as"
+                  id="pity-entry-b"
+                  options={[{ value: 'done', label: 'Done' }, { value: 'remaining', label: 'Still needed' }]}
+                  value={effectivePityModeB}
+                  onChange={(v) => setPityModeB(v as 'done' | 'remaining')}
+                />
+              {/if}
+              <fieldset class="fieldset" disabled={!pityApplicableB} style="padding-bottom:0">
+                {#if effectivePityModeB === 'done'}
+                  <Field
+                    label="Pulls you already did"
+                    id="pity-done-b"
+                    help="Since the featured Servant last appeared. Other servants do not reset it. A rotating lineup resets it when the lineup changes. Check Summon History on the banner screen."
+                    hint={pityApplicableB ? undefined : 'Not used here. No guaranteed copy applies in this mode/ruleset.'}
+                    error={fieldErrorB('pityDone-invalid')}
+                  >
+                    <input id="pity-done-b" type="text" inputmode="numeric" bind:value={pityDoneStrB} disabled={!pityApplicableB} aria-describedby={descFor('pity-done-b', !pityApplicableB, !!fieldErrorB('pityDone-invalid'))} aria-invalid={!!fieldErrorB('pityDone-invalid')} />
+                  </Field>
+                {:else}
+                  <Field
+                    label="Pulls still needed"
+                    id="pity-remaining-b"
+                    hint="We turn this into pulls done for you."
+                    error={fieldErrorB('pityDone-invalid')}
+                  >
+                    <input id="pity-remaining-b" type="text" inputmode="numeric" bind:value={remainingStrB} aria-describedby={descFor('pity-remaining-b', true, !!fieldErrorB('pityDone-invalid'))} aria-invalid={!!fieldErrorB('pityDone-invalid')} />
+                  </Field>
+                {/if}
+                {#if pityApplicableB && canonicalDoneDisplayB !== null}
+                  <p class="field-hint tnum">{fmt(canonicalDoneDisplayB)} done → {fmt(thresholdB - canonicalDoneDisplayB)} to go.</p>
+                {/if}
+                <div class="chip-row" aria-label="Plan B pity quick adjustments">
+                  <button type="button" class="chip-btn" disabled={!pityApplicableB} onclick={() => adjustPityB(-10)}>−10</button>
+                  <button type="button" class="chip-btn" disabled={!pityApplicableB} onclick={() => adjustPityB(-1)}>−1</button>
+                  <button type="button" class="chip-btn" disabled={!pityApplicableB} onclick={() => adjustPityB(1)}>+1</button>
+                  <button type="button" class="chip-btn" disabled={!pityApplicableB} onclick={() => adjustPityB(10)}>+10</button>
+                  <button type="button" class="chip-btn" disabled={!pityApplicableB} onclick={resetPityB}>Reset pity to 0</button>
+                  <button type="button" class="chip-btn" onclick={startBAsNewBanner}>Start counts at zero (new banner)</button>
+                </div>
+              </fieldset>
+              <Field label="Free pull progress" id="bonus-progress-b" help="Every 10 pulls earns 1 free pull." error={fieldErrorB('bonusProgress-invalid')}>
+                <input id="bonus-progress-b" type="text" inputmode="numeric" bind:value={bonusStrB} aria-describedby={descFor('bonus-progress-b', false, !!fieldErrorB('bonusProgress-invalid'))} aria-invalid={!!fieldErrorB('bonusProgress-invalid')} />
+              </Field>
+              <SegmentedControl
+                label="Count from"
+                id="counting-from-b"
+                options={[{ value: 'wallet', label: 'What I have' }, { value: 'manualPulls', label: 'I type a number' }]}
+                value={budgetModeB}
+                onChange={(v) => (budgetModeB = v as 'wallet' | 'manualPulls')}
+              />
+              <fieldset class="fieldset" disabled={budgetModeB !== 'wallet'}>
+                <div class="wallet-grid">
+                  <Field label="Saint Quartz you have" id="sq-b" error={fieldErrorB('sq-invalid')}>
+                    <input id="sq-b" type="text" inputmode="numeric" bind:value={sqStrB} aria-describedby={descFor('sq-b', false, !!fieldErrorB('sq-invalid'))} aria-invalid={!!fieldErrorB('sq-invalid')} />
+                  </Field>
+                  <Field label="Tickets you have" id="tickets-b" error={fieldErrorB('tickets-invalid')}>
+                    <input id="tickets-b" type="text" inputmode="numeric" bind:value={ticketsStrB} aria-describedby={descFor('tickets-b', false, !!fieldErrorB('tickets-invalid'))} aria-invalid={!!fieldErrorB('tickets-invalid')} />
+                  </Field>
+                </div>
+                <label class="checkbox-row">
+                  <input type="checkbox" bind:checked={paidKnownB} />
+                  I know how many paid stones I have
+                </label>
+                <Field label="Paid stones" id="paid-sq-b" help="Paid SQ is SQ you bought. Daily cheap pulls need Paid SQ." error={paidKnownB ? fieldErrorB('paidSq-invalid') : undefined}>
+                  <input id="paid-sq-b" type="text" inputmode="numeric" bind:value={paidSqStrB} disabled={!paidKnownB} aria-describedby={descFor('paid-sq-b', false, paidKnownB && !!fieldErrorB('paidSq-invalid'))} aria-invalid={paidKnownB && !!fieldErrorB('paidSq-invalid')} />
+                </Field>
+                <Field
+                  label="Daily cheap pulls still to use"
+                  id="planned-daily-b"
+                  help="Count each daily chance you have not used yet. A used pull is already in your pull count and its Paid SQ is spent. Usually one chance a day. On a JP lineup-change day there can be two: after midnight and at 4:00 a.m."
+                  error={fieldErrorB('plannedDailyPulls-invalid')}
+                >
+                  <input id="planned-daily-b" type="text" inputmode="numeric" bind:value={plannedDailyStrB} aria-describedby={descFor('planned-daily-b', false, !!fieldErrorB('plannedDailyPulls-invalid'))} aria-invalid={!!fieldErrorB('plannedDailyPulls-invalid')} />
+                </Field>
+                <label class="checkbox-row">
+                  <input type="checkbox" bind:checked={slotsKnownB} />
+                  Only count daily pulls for some days
+                </label>
+                <Field
+                  label="Days of daily pulls left"
+                  id="daily-slots-b"
+                  error={slotsKnownB ? fieldErrorB('dailySlotsRemaining-invalid') : undefined}
+                >
+                  <input id="daily-slots-b" type="text" inputmode="numeric" bind:value={dailySlotsStrB} disabled={!slotsKnownB} aria-describedby={descFor('daily-slots-b', false, slotsKnownB && !!fieldErrorB('dailySlotsRemaining-invalid'))} aria-invalid={slotsKnownB && !!fieldErrorB('dailySlotsRemaining-invalid')} />
+                </Field>
+              </fieldset>
+              {#if budgetModeB === 'manualPulls'}
+                <Field label="Pulls you can spend" id="manual-pulls-b" error={fieldErrorB('manualPulls-invalid')}>
+                  <input id="manual-pulls-b" type="text" inputmode="numeric" bind:value={manualPullsStrB} aria-describedby={descFor('manual-pulls-b', false, !!fieldErrorB('manualPulls-invalid'))} aria-invalid={!!fieldErrorB('manualPulls-invalid')} />
+                </Field>
+              {/if}
+            </div>
+            {#if computedB.resultError}
+              <p class="field-error">{computedB.resultError}</p>
+            {:else if computedB.validation.errors.length > 0}
+              <p>Fix these Plan B entries:</p>
+              <AssumptionList items={[...new Set(computedB.validation.errors)].map((c) => errorText(c, thresholdB))} />
+            {/if}
+          </section>
+          {/if}
+        </div>
+        <div class="compare-toggle-row">
+          <SegmentedControl
+            label="Plans to compare"
+            id="compare-plans"
+            options={[{ value: 'one', label: 'One plan' }, { value: 'two', label: 'Two plans' }]}
+            value={compareMode ? 'two' : 'one'}
+            onChange={(v) => (v === 'two' ? enableCompare() : stopCompare())}
+          />
+          {#if compareMode}
+            <p class="field-hint">Plans are alternatives: spend here or there, not both.</p>
+          {/if}
+          {#if compareMode && preservedExtras.length > 0}
+            <p class="field-hint">Stopping the comparison also removes the extra plans in this link.</p>
+          {/if}
+          {#if !compareMode && preservedExtras.length > 0}
+            <p class="field-hint">This link has extra plans beyond the two shown. They stay in the link.</p>
+          {/if}
         </div>
       </Panel>
     </div>
@@ -994,9 +1623,59 @@
           {#if computed.result.scenario.rate.source === 'custom'}
             <p class="field-hint">{customModeWarning(computed.result.scenario.customGuaranteeOptIn === true)}</p>
           {/if}
-          <DataTable {sqHeader} rows={tableRows} />
+          {#if compareMode && computedB.result && computedB.result.scenario.rate.source === 'custom'}
+            <p class="field-hint">Plan B: {customModeWarning(computedB.result.scenario.customGuaranteeOptIn === true)}</p>
+          {/if}
+          {#if compareMode && compareModel}
+            <table class="data-table compare-table">
+              <caption class="visually-hidden">Pulls and Saint Quartz needed for Plan A and Plan B at each confidence level, with the difference in words</caption>
+              <thead>
+                <tr>
+                  <th scope="col">Confidence</th>
+                  <th scope="col">Pulls needed</th>
+                  <th scope="col">{sqHeader}</th>
+                </tr>
+              </thead>
+              <tbody>
+                {#each compareModel.rows as row (row.q)}
+                  <tr>
+                    <th scope="row">
+                      {row.label}
+                      <span class="cell-subtext">Difference: {deltaText(row.deltaPulls, 'pulls')} · {deltaText(row.deltaSq, 'SQ')}</span>
+                    </th>
+                    <td class="tnum">Plan A: {row.pullsA === null ? '-' : fmt(row.pullsA)}<br>Plan B: {row.pullsB === null ? '-' : fmt(row.pullsB)}</td>
+                    <td class="tnum">Plan A: {row.sqA === null ? '-' : `${fmt(row.sqA)} SQ`}<br>Plan B: {row.sqB === null ? '-' : `${fmt(row.sqB)} SQ`}</td>
+                  </tr>
+                {/each}
+                <tr class="row-expected">
+                  <th scope="row">
+                    Average
+                    <span class="cell-subtext">Average over many games. Not a typical banner. Difference: {deltaText(compareModel.expected.deltaPulls, 'pulls')} · {deltaText(compareModel.expected.deltaSq, 'SQ')}</span>
+                  </th>
+                  <td class="tnum">Plan A: {compareModel.expected.pullsA === null ? '-' : fmt(compareModel.expected.pullsA)}<br>Plan B: {compareModel.expected.pullsB === null ? '-' : fmt(compareModel.expected.pullsB)}</td>
+                  <td class="tnum">Plan A: {compareModel.expected.sqA === null ? '-' : `${fmt(compareModel.expected.sqA)} SQ`}<br>Plan B: {compareModel.expected.sqB === null ? '-' : `${fmt(compareModel.expected.sqB)} SQ`}</td>
+                </tr>
+                <tr class="row-guarantee">
+                  <th scope="row">
+                    Guaranteed copy
+                    <span class="cell-subtext">{compareModel.guarantee.note ?? `Difference: ${deltaText(compareModel.guarantee.deltaPulls, 'pulls')} · ${deltaText(compareModel.guarantee.deltaSq, 'SQ')}`}</span>
+                  </th>
+                  <td class="tnum">Plan A: {compareModel.guarantee.pullsA === null ? '-' : fmt(compareModel.guarantee.pullsA)}<span class="cell-subtext">{compareModel.guarantee.labelA}</span><br>Plan B: {compareModel.guarantee.pullsB === null ? '-' : fmt(compareModel.guarantee.pullsB)}<span class="cell-subtext">{compareModel.guarantee.labelB}</span></td>
+                  <td class="tnum">Plan A: {compareModel.guarantee.sqA === null ? '-' : `${fmt(compareModel.guarantee.sqA)} SQ`}<br>Plan B: {compareModel.guarantee.sqB === null ? '-' : `${fmt(compareModel.guarantee.sqB)} SQ`}</td>
+                </tr>
+              </tbody>
+            </table>
+            <AssumptionList items={compareModel.lines} />
+            <p class="field-hint">Plans are alternatives: spend here or there, not both.</p>
+          {:else}
+            <DataTable {sqHeader} rows={tableRows} />
+          {/if}
           <AssumptionList items={assumptionDisplayLines} />
-          {#if shortfallText}
+          {#if bAssumptionsDiffer}
+            <p class="compare-subhead">Plan B assumptions</p>
+            <AssumptionList items={assumptionDisplayLinesB} />
+          {/if}
+          {#if shortfallText && !compareMode}
             <p class="shortfall">{shortfallText}</p>
           {/if}
           <Disclosure title="How this works">
@@ -1034,8 +1713,16 @@
       <div class="panel-wide" id="chart">
         <Panel title="Your chance as pulls grow">
           <figure class="chart-figure">
-            <div role="img" aria-label={chartModel.ariaLabel}>{@html chartSvg}</div>
+            <div
+              role="img"
+              aria-label={chartModel.series.length > 1
+                ? 'Line chart comparing Plan A and Plan B. Solid line: Plan A. Dashed line: Plan B.'
+                : chartModel.ariaLabel}
+            >{@html chartSvg}</div>
           </figure>
+          {#if chartModel.series.length > 1}
+            <p class="field-hint">Solid line: Plan A. Dashed line: Plan B.</p>
+          {/if}
           <ul class="chart-annotations">
             {#each chartModel.annotations as line (line)}
               <li>{line}</li>

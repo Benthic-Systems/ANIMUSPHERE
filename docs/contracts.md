@@ -20,6 +20,7 @@ If they disagree, the plan wins and this file gets fixed in the same change.
 | Page title policy | Plain `ANIMUSPHERE` in `<title>`/header/exports line 1. The unofficial-fan-tool qualifier appears once: the site footer (and the closing line of share text). No em dashes in user-visible copy (grep-tested). |
 | `copy.ts` | Pure frozen copy builders (11-pull caveat, custom-mode warning, scoped conversion sentence, validity chip, ticket-evidence sentence, shared `QUANTILE_LABELS`) interpolating ruleset values. |
 | `chart.ts` | Pure CDF chart model + SVG builder over the result `cdfSeries`. Multi-series shape from the start; context-correct XML escaping (scenario labels are hostile input); structural tails (snap to 1 only at/past `certainAt`, plot-clamp with open endpoint otherwise); finite/clamped numbers only. |
+| `compare.ts` | Pure Phase 3 comparison model: B-minus-A quantile/expected/guarantee deltas with like-with-like guarantee scopes (cross-category never deltas), chance-at-budget and SQ-to-90% lines via `formatPercent`, plain `deltaText`, and `summarizeDifferences` for the editor's diff chips. Plans are mutually exclusive alternatives; counters never carry between plans in v1. |
 | `urlSync.ts` | Pure write-back decisions: canonical encoding via the codec, order-insensitive equality short-circuit, protected-import guard, scenario-cap guard. All DOM/`replaceState` stays in the island. |
 
 ## UI shell (`src/pages`, `src/components`, `src/styles`)
@@ -27,8 +28,9 @@ If they disagree, the plan wins and this file gets fixed in the same change.
 - Astro static output, `site` + `base` set for the GitHub Pages project site.
 - Svelte 5 island via `client:only="svelte"`. The island self-initializes from the URL
   codec on mount and owns every `replaceState` write (Phase 2): its debounced writer effect
-  encodes only the validated scenario (plus any validated extra scenarios from a
-  multi-plan link, preserved through writes so links are never truncated to plan 1),
+  encodes only validated scenarios (Plan A, Plan B when comparing, plus any
+  further validated plans preserved verbatim beyond the two shown, so links are
+  never truncated or index-shifted on load),
   equality-short-circuits via `urlSync`, preserves the fragment, leaves unhydratable
   or unshowable-extra links untouched until the first genuine edit, and re-hydrates
   on `popstate` only when the search differs from the last seen/written value. There
@@ -50,7 +52,12 @@ no Svelte stores imported by `lib/`, no framework imports in `lib/`. Document ad
 here before using a new Svelte feature. Current idiom subset: runes (`$state`, `$derived`,
 `$effect`, `$props`), snippet children (`Field`/`Panel`/`Disclosure`), callback props.
 Deviation record: `Calculator.svelte` holds UI/input state and derives the scenario
-object; result assembly itself lives in `lib/result.ts` + `lib/copy.ts`. `{@html}` is
+object; result assembly itself lives in `lib/result.ts` + `lib/copy.ts`. Phase 3 Plan B
+mirrors Plan A's scalar state per plan (own ruleset, identity snapshot, and guarantee
+override) instead of sparse shared-base overrides; shared-base behavior is approximated
+by initializing Plan B as a copy of Plan A plus the pure diff-chip summary, so untouched
+Plan B round-trips exactly and no Plan A global is ever shared into Plan B's encoding.
+`{@html}` is
 used once, for the chart SVG string built by pure `lib/chart.ts` (context-correct
 escaping lives there; the component interpolates no markup of its own).
 
@@ -63,8 +70,8 @@ canonicalisation (before it) follows plan §5 ordering.
 
 ## Deferred gates (named, not silently assumed)
 
-These plan §13/§7 items are explicitly deferred behind named phases; Phase 0 does not
-claim them:
+These plan §13/§7 items are explicitly deferred behind named phases (Phase 0 claimed
+none of them):
 
 - **Phase 1 (core launch UI landed):** hero percentile table, all wallet/pity/rate inputs,
   forward strip + wallet readout, assumptions layering, copy-as-text sharing with the
@@ -87,7 +94,18 @@ claim them:
   browser checks at desktop and forced-320px widths for the component wiring
   (banner, popstate, clipboard); an automated Playwright harness remains a
   follow-up gate before any of this counts as CI visual/component evidence.
-- **Phase 3:** comparison UI and its Playwright smoke test.
+- **Phase 3 (landed):** comparison UI on the same frozen codec (no `v` bump): pure
+  `compare.ts` deltas (B minus A, text-labelled, like-with-like guarantee scopes),
+  a Plan B editor inside the "Your plan" window (starts as a copy of Plan A; new-banner
+  creation goes through `resetToNewScope` and never carries counters), one aligned
+  stacked-delta table on mobile and desktop, mutually-exclusive labelling, and the
+  two-series chart. A valid second scenario in a shared link promotes to editable
+  Plan B; plans beyond the shown two stay preserved verbatim in the link (disclosed,
+  and dropped only when the user explicitly stops comparing). Verified by unit tests
+  (compare anchors, manual-mode and guarantee-kind matrix, diff summary) and manual
+  browser checks (enable/edit/reload/toggle-off, forced-320px table); the automated
+  Playwright smoke (shared-link load -> compare -> chart) remains a named follow-up
+  gate, same as the Phase 1/2 harness gates above.
 - A seeded Monte-Carlo cross-check **is** in the suite from Phase 0 (`mc.test.ts`,
   deterministic PRNG, CDF tolerance max(0.5pp, 4·SE)).
 
@@ -97,6 +115,8 @@ claim them:
   this point require a migration fixture (and a codec version bump if the wire format
   changes incompatibly). Read-side hydration of v1 links shipped in Phase 1; write-back
   (`replaceState`) shipped in Phase 2 on the same frozen wire format (no codec change).
+  Phase 3 comparison also needs no codec change: indexed scenarios shipped in the v1
+  grammar from day one, so golden links are unchanged (no bump, no migration fixture).
 - Old-version decoders/migrations are kept permanently once published, with golden-link fixtures.
 - Ruleset changes are data changes: config → seeded MC cross-check → golden diff review →
   tests → `verifiedAsOf` stamp → changelog entry (plan §10).
