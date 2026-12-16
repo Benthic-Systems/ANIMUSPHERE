@@ -51,14 +51,14 @@ describe('buildResult assumptionsApplied', () => {
 
 describe('copy builders', () => {
   it('11-pull caveat wording', () => {
-    expect(ELEVEN_PULL_CAVEAT).toContain('not exact in-game distributions');
+    expect(ELEVEN_PULL_CAVEAT).toContain('not exact in-game odds');
     expect(ELEVEN_PULL_CAVEAT).toContain('direction and size of any difference are not disclosed');
   });
 
   it('custom-mode warning, plain and hypothetical', () => {
     expect(customModeWarning(false)).toContain('Custom mode: the 330 guarantee is not modelled');
     expect(customModeWarning(false)).not.toContain('Hypothetical guarantee applied');
-    expect(customModeWarning(true)).toContain('Hypothetical guarantee applied at your request');
+    expect(customModeWarning(true)).toContain('You asked us to apply a hypothetical guarantee');
   });
 
   it('scoped conversion sentence interpolates ruleset values', () => {
@@ -67,7 +67,7 @@ describe('copy builders', () => {
   });
 
   it('validity chip states carry is not modelled', () => {
-    expect(VALIDITY_CHIP).toContain('Carry across periods is not modelled here');
+    expect(VALIDITY_CHIP).toContain('not modelled here');
   });
 
   it('percent formatter obeys structural certainty', () => {
@@ -124,7 +124,7 @@ describe('copy builders', () => {
   });
 
   it('ticket evidence sentence only when not official', () => {
-    expect(ticketEvidenceSentence(RULESET_NA_2026_07_04)).toContain('community-sourced');
+    expect(ticketEvidenceSentence(RULESET_NA_2026_07_04)).toContain('(community)');
     const official = { ...RULESET_NA_2026_07_04, cost: { ...RULESET_NA_2026_07_04.cost, ticketAdvancesBonusEvidence: 'official' as const } };
     expect(ticketEvidenceSentence(official)).toBeNull();
   });

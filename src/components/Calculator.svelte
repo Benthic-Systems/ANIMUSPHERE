@@ -628,7 +628,7 @@
           <input type="checkbox" checked={hypothetical} onchange={(e) => setHypothetical(e.currentTarget.checked)} />
           Apply a hypothetical guaranteed copy at my request (may not match any real banner)
         </label>
-        <p class="field-hint">{customModeWarning(hypothetical)}</p>
+        <p class="field-hint">No guaranteed copy is modelled for custom rates, unless you tick the box above.</p>
       {/if}
       <p class="field-hint">Rules verified as of {ruleset.verifiedAsOf} · effective {ruleset.effectiveFrom.slice(0, 10)}</p>
     </Panel>
@@ -664,8 +664,8 @@
             label="Pulls already done on this banner"
             id="pity-done"
             hint={pityApplicable
-              ? 'Counted since the featured Servant last appeared. Other SSRs do not reset it. A rotating lineup resets it when the lineup changes. You can check it in Summon History on the banner screen.'
-              : 'Not used here: no guaranteed copy applies in this mode/ruleset, so this count is ignored.'}
+              ? 'Since the featured Servant last appeared. Other SSRs do not reset it. Rotating lineups reset it. Check Summon History on the banner screen.'
+              : 'Not used here. No guaranteed copy applies in this mode/ruleset.'}
             error={fieldError('pityDone-invalid')}
           >
             <input id="pity-done" type="text" inputmode="numeric" bind:value={pityDoneStr} disabled={!pityApplicable} aria-describedby={descFor('pity-done', true, !!fieldError('pityDone-invalid'))} aria-invalid={!!fieldError('pityDone-invalid')} />
@@ -691,7 +691,7 @@
           <button type="button" class="chip-btn" disabled={!pityApplicable} onclick={resetPity}>Reset pity to 0</button>
         </div>
       </fieldset>
-      <p class="field-hint">“Reset pity to 0” only changes this count. When you pull the featured Servant, also update “Copies already owned” above.</p>
+      <p class="field-hint">Reset only changes this count. Update copies owned above when you pull the featured Servant.</p>
       <Field label="Bonus progress (next free pull)" id="bonus-progress" hint="Every 10 pulls earns one free bonus pull." error={fieldError('bonusProgress-invalid')}>
         <input id="bonus-progress" type="text" inputmode="numeric" bind:value={bonusStr} aria-describedby={descFor('bonus-progress', true, !!fieldError('bonusProgress-invalid'))} aria-invalid={!!fieldError('bonusProgress-invalid')} />
       </Field>
@@ -724,7 +724,7 @@
         <Field
           label="Daily discounted pulls you still plan to use"
           id="planned-daily"
-          hint="Count each daily chance you have not used yet. A pull you already used is already in your pity count and its Paid SQ is spent. Usually there is one chance per day. On a JP lineup-change day there can be two on the same date: after midnight (0:00) and at 4:00 a.m. Count each one still left. For example, if you used the midnight one but not the 4:00 one, count 1 for that date."
+          hint="Count each daily chance you have not used yet. A used pull is already in your pity count and its Paid SQ is spent. Usually one chance per day. On a JP lineup-change day there can be two: after midnight and at 4:00 a.m. Count each still left."
           error={fieldError('plannedDailyPulls-invalid')}
         >
           <input id="planned-daily" type="text" inputmode="numeric" bind:value={plannedDailyStr} aria-describedby={descFor('planned-daily', true, !!fieldError('plannedDailyPulls-invalid'))} aria-invalid={!!fieldError('plannedDailyPulls-invalid')} />
@@ -736,7 +736,7 @@
         <Field
           label="Daily chances left (only if capping)"
           id="daily-slots"
-          hint="Leave this off unless you want a cap. Count chances the same way as above: unused counts 1, already used counts 0."
+          hint="Only if you want a cap. Count chances as above."
           error={slotsKnown ? fieldError('dailySlotsRemaining-invalid') : undefined}
         >
           <input id="daily-slots" type="text" inputmode="numeric" bind:value={dailySlotsStr} disabled={!slotsKnown} aria-describedby={descFor('daily-slots', true, slotsKnown && !!fieldError('dailySlotsRemaining-invalid'))} aria-invalid={slotsKnown && !!fieldError('dailySlotsRemaining-invalid')} />
@@ -763,16 +763,19 @@
           {#if shortfallText}
             <p class="shortfall">{shortfallText}</p>
           {/if}
-          <Disclosure title="Full model and assumptions">
-            <p>{ELEVEN_PULL_CAVEAT}</p>
-            <p>{scopedConversionSentence(ruleset)}</p>
-            {#if ticketEvidenceSentence(ruleset)}
-              <p>{ticketEvidenceSentence(ruleset)}</p>
-            {/if}
-            <p>Daily discounted pulls cost 1 Paid SQ each, count toward pity, and do not advance the free bonus pull. They reset once a day for each lineup, and normally reset when the lineup changes. Carry-over between periods is not modelled here.</p>
-            <p>Summon History on the banner screen shows your count toward the guaranteed copy for the past 60 days (up to 500 entries). For older pulls, use your own records.</p>
+          <Disclosure title="How this works">
+            <ul class="assumption-list">
+              <li>{ELEVEN_PULL_CAVEAT}</li>
+              <li>{scopedConversionSentence(ruleset)}</li>
+              {#if ticketEvidenceSentence(ruleset)}
+                <li>{ticketEvidenceSentence(ruleset)}</li>
+              {/if}
+              <li>Daily pulls cost 1 Paid SQ, count toward pity, and do not advance the free bonus.</li>
+              <li>Counts reset when the lineup changes. Carry-over is not modelled here.</li>
+              <li>Summon History shows your count for the past 60 days (up to 500 entries). Older pulls need your own records.</li>
+            </ul>
           </Disclosure>
-          <FooterNote text="These numbers use the rate and counts you entered. Check this banner's Summon Details for the real rules." />
+          <FooterNote text="These numbers use what you entered. Check Summon Details for the real rules." />
           <button type="button" class="copy-btn" onclick={copyShareText}>
             {copied ? 'Copied' : 'Copy scenario as text'}
           </button>

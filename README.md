@@ -76,14 +76,10 @@ ruleset data only; resolver already handles it (see ADR 0002).
 
 ## Privacy
 
-This site itself uses no accounts, analytics, advertising, or tracking scripts, and loads
-no third-party fonts or scripts. It is hosted on GitHub Pages. GitHub states that a
-visitor’s IP address is logged and stored for security purposes, whether or not you are
-signed in to GitHub. Your browser also sends the requested URL, including any scenario
-parameters, to GitHub to load the page, so do not put private information in a label:
-anyone with a shared link can see those parameters, and the URL may remain in your browser
-history. GitHub’s general privacy statement describes additional technical/website-usage
-data it may process for its services generally (such as request dates/times, pages viewed,
-and device information) and cookies, but its Pages documentation does not specify every
-field retained in Pages request logs. I do not operate GitHub’s hosting infrastructure or
-receive its logs. (Short form of the canonical footer text in `src/pages/index.astro`.)
+This site has no accounts, analytics, ads, or tracking, and loads no third-party fonts
+or scripts. It is hosted on GitHub Pages, which logs IP addresses for security. Your
+browser sends the full URL, including scenario settings, to GitHub. Anyone with a shared
+link can see those settings, and links stay in browser history, so keep private details
+out of labels. GitHub may process other technical data and cookies. See GitHub’s privacy
+statement for details. I do not receive GitHub’s host logs. (Short form of the footer
+text in `src/pages/index.astro`.)
