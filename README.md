@@ -25,8 +25,9 @@ Remaining follow-ups: an automated 320px visual-regression harness (manual 320px
 verification done, evidence in `evidence/ui/`; see `docs/contracts.md` deferred gates)
 and automated component/Playwright tests (URL sync/clipboard/debounce, compare smoke).
 SR targets are verification-gated (Phase 4).
-No license has been chosen yet (`package.json` is `UNLICENSED` + private). Maintainer
-decision pending. See `docs/ANIMUSPHERE-plan-v7.md` and `docs/contracts.md`.
+Licensed under the MIT License (see `LICENSE`). That covers this project's original
+code, copy, and design only; it grants no rights in Fate/Grand Order or related marks,
+which belong to their owners. See `docs/ANIMUSPHERE-plan-v7.md` and `docs/contracts.md`.
 
 ## Local development
 
