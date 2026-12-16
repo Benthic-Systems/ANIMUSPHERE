@@ -14,14 +14,15 @@ Fate/Grand Order.
 
 ## Status
 
-Phase 1 core launch (plan v7 §9): the calculator UI is live in the Svelte island: hero
-percentile table, server/rate, target copies, pity counter + bonus, wallet/manual-pulls
-inputs, forward strip, assumptions layering, and copy-as-text sharing, all on the Phase 0
-frozen contracts (schema, rulesets, engine, solvers, codec, resolver) with tests.
-Remaining Phase 1 follow-ups: an automated 320px visual-regression harness (manual 320px
-verification done, evidence in `evidence/ui/`; see `docs/contracts.md` deferred gates) and
-component tests (URL hydrate/clipboard/debounce). Opening a share link already loads it
-(read-only); writing share URLs back to the address bar is Phase 2, comparison Phase 3,
+Phase 2 (plan v7 §9): the calculator UI is live in the Svelte island with all inputs
+combined into one "Your plan" window (server/rate, target copies, pity counter +
+bonus, wallet/manual-pulls), the hero percentile table, forward strip, assumptions
+layering, copy-as-text sharing, share links that write back to the address bar as you
+type (with Copy link), and the odds chart under the table, all on the Phase 0 frozen
+contracts (schema, rulesets, engine, solvers, codec, resolver) with tests.
+Remaining follow-ups: an automated 320px visual-regression harness (manual 320px
+verification done, evidence in `evidence/ui/`; see `docs/contracts.md` deferred gates)
+and automated component tests (URL sync/clipboard/debounce). Comparison is Phase 3,
 and SR targets are verification-gated (Phase 4).
 No license has been chosen yet (`package.json` is `UNLICENSED` + private). Maintainer
 decision pending. See `docs/ANIMUSPHERE-plan-v7.md` and `docs/contracts.md`.
@@ -58,11 +59,11 @@ any ruleset data.
 ## File map
 
 - `src/lib/`: pure core (`types`, `rulesets`, `validate`, `engine`, `solvers`,
-  `codec`, `resolver`, `seedValidation`, `result`, `copy`). No framework/DOM imports.
+  `codec`, `resolver`, `seedValidation`, `result`, `copy`, `chart`, `urlSync`). No framework/DOM imports.
 - `src/pages/index.astro`: static shell (skeleton + `<noscript>` outside the island).
 - `src/components/`: Svelte island (`Calculator.svelte` + registry components:
   Panel, Field, Stepper, RadioCard, SegmentedControl, DataTable, HeadlineStrip,
-  Disclosure, AssumptionList, Badge, FooterNote); self-initializes from the URL.
+  Disclosure, AssumptionList, Badge, FooterNote, HelpTip); self-initializes from the URL.
 - `src/styles/global.css`: theme tokens + component styles (contrast-tested).
 - `docs/contracts.md`, `docs/competitors.md`, `docs/fonts.md`, `docs/adr/`: contracts,
   evidence, font licences, and decision records.

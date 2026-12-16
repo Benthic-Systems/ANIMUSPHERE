@@ -16,16 +16,24 @@ If they disagree, the plan wins and this file gets fixed in the same change.
 | `codec.ts` | URL grammar v1: query params, indexed scenarios (`?v=1&n=…&0.…`). Unknown future `v` ⇒ safe defaults + notice. Old parsers kept forever with golden links once shipped. |
 | `resolver.ts` | `resolveCarriedException(prev, next, {prevCampaignId, nextCampaignId}, exceptionId, getRuleset)` — UI-action only. Campaign is an explicit typed input, never persisted in `Scenario`. Imported prev (no picker selection) ⇒ reject. |
 | `seedValidation.ts` | Exact-key-whitelist + value-invariant seed tests; shipped v1 seeds assert empty exception registry. |
-| `result.ts` | `buildResult()` assembles `{scenario, ruleset, structural, quantiles, breakdowns, assumptionsApplied[]}`: qualifiers are generated here, never in UI. |
+| `result.ts` | `buildResult()` assembles `{scenario, ruleset, structural, quantiles, cdfSeries, breakdowns, assumptionsApplied[]}` (one `evaluate()` run feeds table and chart alike): qualifiers are generated here, never in UI. |
 | Page title policy | Plain `ANIMUSPHERE` in `<title>`/header/exports line 1. The unofficial-fan-tool qualifier appears once: the site footer (and the closing line of share text). No em dashes in user-visible copy (grep-tested). |
-| `copy.ts` | Pure frozen copy builders (11-pull caveat, custom-mode warning, scoped conversion sentence, validity chip, ticket-evidence sentence) interpolating ruleset values. |
+| `copy.ts` | Pure frozen copy builders (11-pull caveat, custom-mode warning, scoped conversion sentence, validity chip, ticket-evidence sentence, shared `QUANTILE_LABELS`) interpolating ruleset values. |
+| `chart.ts` | Pure CDF chart model + SVG builder over the result `cdfSeries`. Multi-series shape from the start; context-correct XML escaping (scenario labels are hostile input); structural tails (snap to 1 only at/past `certainAt`, plot-clamp with open endpoint otherwise); finite/clamped numbers only. |
+| `urlSync.ts` | Pure write-back decisions: canonical encoding via the codec, order-insensitive equality short-circuit, scenario-cap guard. All DOM/`replaceState` stays in the island. |
 
 ## UI shell (`src/pages`, `src/components`, `src/styles`)
 
 - Astro static output, `site` + `base` set for the GitHub Pages project site.
 - Svelte 5 island via `client:only="svelte"`. The island self-initializes from the URL
-  codec on mount (read-only hydrate in Phase 1; write-back is Phase 2). There is no
-  separate store module yet: UI state lives in `Calculator.svelte`, and all calculation,
+  codec on mount and owns the single debounced `replaceState` writer (Phase 2): it
+  encodes only the validated scenario (plus any validated extra scenarios from a
+  multi-plan link, preserved through writes so links are never truncated to plan 1),
+  equality-short-circuits via `urlSync`, preserves the fragment, leaves unhydratable
+  or unshowable-extra links untouched until the first genuine edit, and re-hydrates
+  on `popstate` only when the search differs from the last seen/written value. There
+  is no separate store module: that one writer effect in `Calculator.svelte` is the
+  single sync owner, UI state otherwise lives there, and all calculation,
   validation, copy, and result assembly is delegated to pure `lib/` builders
   (`buildResult`, copy builders) — components must not hand-compute results. No
   Astro-passed props, no duplicated static calculator markup.
@@ -41,7 +49,9 @@ no Svelte stores imported by `lib/`, no framework imports in `lib/`. Document ad
 here before using a new Svelte feature. Current idiom subset: runes (`$state`, `$derived`,
 `$effect`, `$props`), snippet children (`Field`/`Panel`/`Disclosure`), callback props.
 Deviation record: `Calculator.svelte` holds UI/input state and derives the scenario
-object; result assembly itself lives in `lib/result.ts` + `lib/copy.ts`.
+object; result assembly itself lives in `lib/result.ts` + `lib/copy.ts`. `{@html}` is
+used once, for the chart SVG string built by pure `lib/chart.ts` (context-correct
+escaping lives there; the component interpolates no markup of its own).
 
 ## Validator precedence note
 
@@ -67,8 +77,14 @@ claim them:
   before it can be called CI evidence. Component tests (URL hydrate, clipboard, debounce)
   are likewise pending as a named gate. Sticky headline bar and 200%-zoom/landscape
   testing remain deferred enhancers (plan §6).
-- **Phase 2:** share-link write-back UI, chart rendering, hostile-label SVG fixture in
-  the chart builder.
+- **Phase 2 (landed):** share-link write-back (single writer effect, Copy link +
+  privacy note, shared-plan banner with Keep / Start fresh and carried Keep / Reset)
+  and the CDF chart (multi-series-ready model, structural tails, hostile-label
+  escaping tests) shipped on the frozen v1 codec, with all inputs combined into one
+  "Your plan" window. Verified by unit tests (chart-vs-table 90% agreement, sync
+  equality/preservation/protection) and manual browser checks at desktop and
+  forced-320px widths; an automated Playwright harness remains a follow-up gate
+  before any of this counts as CI visual/component evidence.
 - **Phase 3:** comparison UI and its Playwright smoke test.
 - A seeded Monte-Carlo cross-check **is** in the suite from Phase 0 (`mc.test.ts`,
   deterministic PRNG, CDF tolerance max(0.5pp, 4·SE)).
@@ -78,7 +94,7 @@ claim them:
 - Codec `v=1` froze at the Phase 1 release commit (`17c4547`). Field additions after
   this point require a migration fixture (and a codec version bump if the wire format
   changes incompatibly). Read-side hydration of v1 links shipped in Phase 1; write-back
-  (`replaceState`) is Phase 2.
+  (`replaceState`) shipped in Phase 2 on the same frozen wire format (no codec change).
 - Old-version decoders/migrations are kept permanently once published, with golden-link fixtures.
 - Ruleset changes are data changes: config → seeded MC cross-check → golden diff review →
   tests → `verifiedAsOf` stamp → changelog entry (plan §10).

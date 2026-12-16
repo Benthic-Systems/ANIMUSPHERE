@@ -17,6 +17,7 @@ export interface AssembledResult {
   guaranteeBreakdown: SpendBreakdown | null; // inverse at the guarantee-row pull count (null: manual/no finite guarantee)
   forward: SpendBreakdown | null; // null in manualPulls mode (plan §3)
   forwardCdf: number | null; // CDF at the forward/manual pull count, for the headline strip
+  cdfSeries: readonly number[]; // engine CDF by pull count, for the chart (same evaluate() run)
   inverseByQuantile: { q: number; pulls: number | null; breakdown: SpendBreakdown | null }[];
   assumptionsApplied: string[];
 }
@@ -98,6 +99,7 @@ export function buildResult(
     structural: evaluated.structural,
     expectedPulls: evaluated.expectedPulls,
     forwardCdf,
+    cdfSeries: evaluated.cdfSeries,
     quantiles: QUANTILES.map((q) => ({ q, pulls: evaluated.quantile(q) })),
     expectedBreakdown,
     guaranteeBreakdown,

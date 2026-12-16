@@ -404,6 +404,91 @@ fieldset.fieldset:disabled { opacity: 0.55; }
   white-space: nowrap;
 }
 
+/* One combined input window (Phase 2): four sections inside "Your plan". */
+.input-sections {
+  display: flex;
+  flex-direction: column;
+  gap: 1.25rem;
+}
+.input-section { min-width: 0; }
+.section-title {
+  font-family: 'Playfair Display Variable', Georgia, 'Times New Roman', serif;
+  font-size: 1.05rem;
+  margin: 0 0 0.6rem;
+}
+@media (min-width: 1024px) {
+  .input-sections {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    align-items: start;
+    gap: 1rem 1.5rem;
+  }
+}
+
+/* Share row (Phase 2 copy-link button + privacy note). */
+.share-row {
+  display: flex;
+  align-items: center;
+  gap: 0.75rem;
+  flex-wrap: wrap;
+  margin-top: 0.75rem;
+}
+.share-row .copy-btn { margin-top: 0; }
+.share-note {
+  color: var(--muted);
+  font-size: 0.875rem;
+  margin: 0;
+}
+
+/* CDF chart (Phase 2). SVG is drawn at 640px viewBox width so its labels
+   stay readable when scaled to a 320px screen; the HTML annotation list
+   under it is the full text equivalent. */
+.chart-figure { margin: 0; }
+.chart-svg {
+  width: 100%;
+  height: auto;
+  display: block;
+}
+.chart-line {
+  fill: none;
+  stroke: var(--gold);
+  stroke-width: 3;
+  stroke-linejoin: round;
+  stroke-linecap: round;
+}
+.chart-line-alt1 { stroke: var(--ink); stroke-dasharray: 10 6; }
+.chart-line-alt2 { stroke: var(--muted); stroke-dasharray: 2 6; }
+.chart-grid { stroke: var(--muted); stroke-width: 1; opacity: 0.45; }
+.chart-asymptote-line {
+  stroke: var(--gold);
+  stroke-width: 2;
+  stroke-dasharray: 8 6;
+  opacity: 0.85;
+}
+.chart-axis-label {
+  fill: var(--muted);
+  font-family: inherit;
+  font-size: 24px;
+}
+.chart-marker-label {
+  fill: var(--ink);
+  font-family: inherit;
+  font-size: 24px;
+  font-weight: 700;
+}
+.chart-marker-dot {
+  fill: var(--ink);
+  stroke: var(--bg);
+  stroke-width: 2;
+}
+.chart-marker-open-dot {
+  fill: var(--bg);
+  stroke: var(--gold);
+  stroke-width: 3;
+}
+.chart-annotations { margin: 0.75rem 0 0.25rem; padding-left: 1.25rem; }
+.chart-annotations li { margin: 0.2rem 0; }
+
 @media (prefers-reduced-motion: reduce) {
   * { transition: none !important; animation: none !important; }
 }

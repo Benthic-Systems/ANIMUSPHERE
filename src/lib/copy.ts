@@ -114,6 +114,15 @@ export function assumptionLines(
   });
 }
 
+/** Shared confidence labels: table, share text, and chart all read these. */
+export const QUANTILE_LABELS: Record<number, string> = {
+  0.5: '50% (half the time)',
+  0.75: '75%',
+  0.9: '90% (most people aim here)',
+  0.95: '95%',
+  0.99: '99%',
+};
+
 /**
  * Copy-as-text sharing (Phase 1 interim; Phase 2 adds share URLs).
  * Line 1 is the travelling title qualifier (plan §11).
@@ -143,11 +152,10 @@ export function buildShareText(result: {
     `Ruleset: ${result.ruleset.id} (verified as of ${result.ruleset.verifiedAsOf}).`,
     '',
   ];
-  const labels: Record<number, string> = { 0.5: '50% (half the time)', 0.75: '75%', 0.9: '90% (most people aim here)', 0.95: '95%', 0.99: '99%' };
   for (const item of result.inverseByQuantile) {
     const pulls = item.pulls === null ? '-' : fmtInt(item.pulls);
     const sq = item.breakdown === null ? '-' : `${fmtInt(item.breakdown.sqSpent)} SQ`;
-    lines.push(`${labels[item.q] ?? item.q}: ${pulls} pulls - ${sq}`);
+    lines.push(`${QUANTILE_LABELS[item.q] ?? item.q}: ${pulls} pulls - ${sq}`);
   }
   if (result.expectedPulls !== null) {
     const expSq = result.expectedBreakdown ? ` - ${fmtInt(result.expectedBreakdown.sqSpent)} SQ` : '';

@@ -1,12 +1,13 @@
 <script lang="ts">
   import { onMount } from 'svelte';
-  import { decodeScenarios } from '../lib/codec';
+  import { decodeScenarios, encodeScenarios } from '../lib/codec';
   import {
     assumptionLines,
     buildShareText,
     customModeWarning,
     ELEVEN_PULL_CAVEAT,
     forwardStripText,
+    QUANTILE_LABELS,
     scopedConversionSentence,
     ticketEvidenceSentence,
     VALIDITY_CHIP,
@@ -17,6 +18,8 @@
   import { validateScenario } from '../lib/validate';
   import { evaluate, structuralCertainty, WorkBudgetError, type EvaluateResult } from '../lib/engine';
   import { resetToNewScope } from '../lib/resolver';
+  import { buildChartModel, renderChartSvg } from '../lib/chart';
+  import { queriesEqual, replacementQuery, urlWithScenarios } from '../lib/urlSync';
   import type { Scenario } from '../lib/types';
   import Panel from './Panel.svelte';
   import Field from './Field.svelte';
@@ -70,8 +73,24 @@
   let guaranteeOverride = $state<'specific' | 'none' | null>(null);
   let importNotices = $state<string[]>([]);
   let importBannerDismissed = $state(false);
+  // True when the on-screen plan came from a shared link (even a canonical
+  // one with no notices), so the banner always offers Keep / Start fresh.
+  let importedFromLink = $state(false);
   let copied = $state(false);
+  let linkCopied = $state(false);
   let liveText = $state('');
+  // Gates URL write-back until the mount hydrate has run (Phase 2 sync).
+  let hydrated = $state(false);
+  // Non-reactive sync bookkeeping (read inside effects/handlers only).
+  // Extra scenarios from a multi-plan link, re-encoded verbatim-validated so
+  // write-back never truncates the link to the first plan.
+  let preservedExtras: Scenario[] = [];
+  // Incoming URL that cannot be fully represented here (unhydratable link or
+  // unshowable extras): while the on-screen plan is still the untouched one,
+  // the writer must leave that URL exactly as it arrived.
+  let protectedQuery: string | null = null;
+  let protectedEncoding: string | null = null;
+  let lastSeenSearch = '';
 
   const parseIntStrict = (v: string): number => (/^\d+$/.test(v.trim()) ? Number(v.trim()) : NaN);
   const fmt = (n: number) => Math.round(n).toLocaleString('en-US');
@@ -123,9 +142,9 @@
     return n;
   };
 
-  const finiteOr0 = (raw: string) => {
+  const retainedInt = (raw: string): number | undefined => {
     const v = parseIntStrict(raw);
-    return Number.isFinite(v) ? v : 0;
+    return Number.isFinite(v) ? v : undefined;
   };
 
   function buildScenarioInput(): Scenario {
@@ -133,6 +152,13 @@
       effectivePityMode === 'done' ? parseIntStrict(pityDoneStr) : threshold - parseIntStrict(remainingStr);
     const rateSource = rateMode === 'preset' ? 'preset:solo-ssr' : 'custom';
     const manual = budgetMode === 'manualPulls';
+    // Manual mode bypasses the wallet solvers, but greyed retained values that
+    // parse still round-trip into the URL so a reload keeps them; unparsable
+    // retained text counts as 0/unknown here (raw strings stay in the inputs
+    // and are re-validated when switching back to wallet mode).
+    const mSq = retainedInt(sqStr) ?? 0;
+    const mPaid = retainedInt(paidSqStr);
+    const mSlots = retainedInt(dailySlotsStr);
     return {
       version: 1,
       kind: kindState,
@@ -152,10 +178,13 @@
         ...(exceptionIdState !== undefined ? { continuityExceptionId: exceptionIdState } : {}),
       },
       wallet: manual
-        ? // Manual mode bypasses the wallet solvers; greyed retained text must not
-          // block results, so unparsable retained fields count as 0 here (the raw
-          // strings are kept and re-validated when switching back to wallet mode).
-          { sq: finiteOr0(sqStr), tickets: finiteOr0(ticketsStr), plannedDailyPulls: finiteOr0(plannedDailyStr) }
+        ? {
+            sq: mSq,
+            ...(paidKnown && mPaid !== undefined && mPaid <= mSq ? { paidSq: mPaid } : {}),
+            tickets: retainedInt(ticketsStr) ?? 0,
+            plannedDailyPulls: retainedInt(plannedDailyStr) ?? 0,
+            ...(slotsKnown && mSlots !== undefined ? { dailySlotsRemaining: mSlots } : {}),
+          }
         : {
             sq: parseIntStrict(sqStr),
             ...(paidKnown ? { paidSq: parseIntStrict(paidSqStr) } : {}),
@@ -240,6 +269,50 @@
     const handle = setTimeout(() => {
       liveText = text;
     }, 600);
+    return () => clearTimeout(handle);
+  });
+
+  // Chart model over the same evaluate() series the table renders (Phase 2).
+  const chartModel = $derived.by(() => {
+    const r = computed.result;
+    if (!r || r.additionalCopies === 0) return null;
+    return buildChartModel([
+      {
+        label: r.scenario.label,
+        cdfSeries: r.cdfSeries,
+        quantiles: r.quantiles,
+        expectedPulls: r.expectedPulls,
+        certainAt: r.structural.certainAt,
+        guaranteeBasis: r.structural.guaranteeBasis,
+        firstCopyPityGuaranteedAt: r.structural.firstCopyPityGuaranteedAt,
+        additionalCopies: r.additionalCopies,
+      },
+    ]);
+  });
+  const chartSvg = $derived(chartModel ? renderChartSvg(chartModel) : '');
+
+  // Share-link write-back (Phase 2): the single replaceState writer. Only a
+  // validated scenario is ever encoded, so half-typed values keep the last
+  // good URL. Equality short-circuit lives in urlSync; popstate below is
+  // guarded by the same check, so writes never loop. Back exits the site.
+  $effect(() => {
+    if (!hydrated) return;
+    const scenario = computed.validation.scenario;
+    if (!scenario) return;
+    const all = [scenario, ...preservedExtras];
+    // Protected import: leave the incoming URL untouched while the on-screen
+    // plan is still the untouched one (first genuine edit ends protection).
+    if (protectedQuery !== null && queriesEqual(window.location.search, protectedQuery)) {
+      if (protectedEncoding === null || queriesEqual(encodeScenarios(all), protectedEncoding)) return;
+    }
+    if (replacementQuery(window.location.search, all) === null) return;
+    const handle = setTimeout(() => {
+      const next = replacementQuery(window.location.search, [scenario, ...preservedExtras]);
+      if (next !== null) {
+        history.replaceState(null, '', `${window.location.pathname}?${next}${window.location.hash}`);
+        lastSeenSearch = window.location.search;
+      }
+    }, 400);
     return () => clearTimeout(handle);
   });
 
@@ -329,13 +402,7 @@
   const tableRows = $derived.by((): Row[] => {
     const r = computed.result;
     if (!r) return [];
-    const labels: Record<number, string> = {
-      0.5: '50% (half the time)',
-      0.75: '75%',
-      0.9: '90% (most people aim here)',
-      0.95: '95%',
-      0.99: '99%',
-    };
+    const labels = QUANTILE_LABELS;
     const ticketTotal = parseIntStrict(ticketsStr);
     const subtextsFor = (b: { ticketsUsed: number; dailyAssumesPaidSq: boolean } | null): string | undefined => {
       if (!b) return undefined;
@@ -425,24 +492,53 @@
     ].some((b) => (b?.dailyPullsUsed ?? 0) > 0);
   });
 
+  async function copyText(text: string): Promise<boolean> {
+    try {
+      await navigator.clipboard.writeText(text);
+      return true;
+    } catch {
+      try {
+        const ta = document.createElement('textarea');
+        ta.value = text;
+        document.body.appendChild(ta);
+        ta.select();
+        document.execCommand('copy');
+        ta.remove();
+        return true;
+      } catch {
+        return false;
+      }
+    }
+  }
+
   async function copyShareText() {
     const r = computed.result;
     if (!r) return;
-    const text = buildShareText(r);
-    try {
-      await navigator.clipboard.writeText(text);
-    } catch {
-      const ta = document.createElement('textarea');
-      ta.value = text;
-      document.body.appendChild(ta);
-      ta.select();
-      document.execCommand('copy');
-      ta.remove();
+    if (await copyText(buildShareText(r))) {
+      copied = true;
+      setTimeout(() => {
+        copied = false;
+      }, 2000);
     }
-    copied = true;
-    setTimeout(() => {
-      copied = false;
-    }, 2000);
+  }
+
+  async function copyLink() {
+    const scenario = computed.validation.scenario;
+    if (!scenario) return;
+    // Flush the current settings into the address bar first, so the copied
+    // link always matches what is on screen even inside the debounce window.
+    const all = [scenario, ...preservedExtras];
+    const next = replacementQuery(window.location.search, all);
+    if (next !== null) {
+      history.replaceState(null, '', `${window.location.pathname}?${next}${window.location.hash}`);
+      lastSeenSearch = window.location.search;
+    }
+    if (await copyText(urlWithScenarios(window.location.href, all))) {
+      linkCopied = true;
+      setTimeout(() => {
+        linkCopied = false;
+      }, 2000);
+    }
   }
 
   function hydrate(s: Scenario) {
@@ -485,33 +581,97 @@
     if (s.budget.source === 'manualPulls') manualPullsStr = String(s.budget.manualPulls);
   }
 
-  onMount(() => {
-    document.querySelector('[data-shell-skeleton]')?.remove();
+  /** Protect the current URL from write-back while the plan is untouched. */
+  function protectUrlWithCurrentPlan() {
+    protectedQuery = window.location.search;
+    const sc = computed.validation.scenario;
+    protectedEncoding = sc ? encodeScenarios([sc, ...preservedExtras]) : null;
+  }
+
+  function hydrateFromLocation(): boolean {
+    lastSeenSearch = window.location.search;
     if (window.location.search.length === 0) {
+      importedFromLink = false;
+      preservedExtras = [];
+      protectedQuery = null;
+      protectedEncoding = null;
       if (threshold > 0 && remainingStr === '') remainingStr = String(threshold);
-      return;
+      return true;
     }
     const { scenarios, notices } = decodeScenarios(window.location.search);
     importNotices = [...notices];
-    // Phase 1 read-import: scenarios[0] only. A first scenario that fails
-    // validation is reported, never silently skipped for a later one.
-    if (scenarios.length > 0) {
-      const raw = scenarios[0];
-      const rid = (raw as { rulesetId?: string })?.rulesetId;
-      const rs = rid ? getRuleset(rid) : undefined;
-      if (!rs) {
-        importNotices.push('This link uses an unknown server/ruleset.');
-      } else {
-        const v = validateScenario(raw, rs);
-        if (v.ok && v.scenario) {
-          hydrate(v.scenario);
-          importNotices.push(...v.notices);
-        } else {
-          importNotices.push(...v.errors.map(errorText));
-        }
-      }
+    importBannerDismissed = false;
+    importedFromLink = scenarios.length > 0;
+    preservedExtras = [];
+    if (scenarios.length === 0) {
+      // Unhydratable link (unknown version/count): show the notices, keep the
+      // incoming URL untouched until the user makes a first genuine edit.
+      protectUrlWithCurrentPlan();
+      if (threshold > 0 && remainingStr === '') remainingStr = String(threshold);
+      return false;
+    }
+    // Read-import: scenarios[0] drives the screen. A first scenario that
+    // fails validation is reported, never silently skipped for a later one.
+    const raw = scenarios[0];
+    const rid = (raw as { rulesetId?: string })?.rulesetId;
+    const rs = rid ? getRuleset(rid) : undefined;
+    if (!rs) {
+      importNotices.push('This link uses an unknown server/ruleset.');
+      protectUrlWithCurrentPlan();
+      if (threshold > 0 && remainingStr === '') remainingStr = String(threshold);
+      return false;
+    }
+    const v = validateScenario(raw, rs);
+    if (!(v.ok && v.scenario)) {
+      importNotices.push(...v.errors.map(errorText));
+      protectUrlWithCurrentPlan();
+      if (threshold > 0 && remainingStr === '') remainingStr = String(threshold);
+      return false;
+    }
+    hydrate(v.scenario);
+    importNotices.push(...v.notices);
+    // Preserve further plans from a multi-plan link so write-back never
+    // truncates it; extras that cannot be represented protect the URL.
+    const extrasOk: Scenario[] = [];
+    let extrasFailed = false;
+    for (const extraRaw of scenarios.slice(1)) {
+      const erid = (extraRaw as { rulesetId?: string })?.rulesetId;
+      const ers = erid ? getRuleset(erid) : undefined;
+      const ev = ers ? validateScenario(extraRaw, ers) : null;
+      if (ev?.ok && ev.scenario) extrasOk.push(ev.scenario);
+      else extrasFailed = true;
+    }
+    if (extrasFailed) {
+      preservedExtras = [];
+      importNotices.push('This link has extra plans this version cannot show yet.');
+      protectedQuery = window.location.search;
+      protectedEncoding = encodeScenarios([v.scenario]);
+    } else {
+      preservedExtras = extrasOk;
+      protectedQuery = null;
+      protectedEncoding = null;
     }
     if (threshold > 0 && remainingStr === '') remainingStr = String(threshold);
+    return true;
+  }
+
+  onMount(() => {
+    document.querySelector('[data-shell-skeleton]')?.remove();
+    hydrateFromLocation();
+    hydrated = true;
+    // Guarded popstate: ignore navigations that already match the on-screen
+    // plan (our own replaceState writes never fire popstate, and equivalent
+    // spellings compare equal), otherwise re-read the plan from the URL.
+    const onPopstate = () => {
+      // Same-document traversals (anchors) keep the search we last saw or
+      // wrote; ignore those so typing and focus are never clobbered.
+      if (queriesEqual(window.location.search, lastSeenSearch)) return;
+      const current = computed.validation.scenario;
+      if (current && replacementQuery(window.location.search, [current, ...preservedExtras]) === null) return;
+      hydrateFromLocation();
+    };
+    window.addEventListener('popstate', onPopstate);
+    return () => window.removeEventListener('popstate', onPopstate);
   });
 
   function applyBadgeReset() {
@@ -526,6 +686,47 @@
     guaranteeOverride = r.scenario.guaranteeMode === 'specific' || r.scenario.guaranteeMode === 'none' ? r.scenario.guaranteeMode : null;
     importNotices = [];
     importBannerDismissed = true;
+  }
+
+  /** Banner [Start fresh]: back to the plain defaults. */
+  function resetToDefaults() {
+    const t = getRuleset(NA_ID)?.pity.threshold ?? 0;
+    regionId = NA_ID;
+    rateMode = 'preset';
+    customRateStr = '';
+    hypothetical = false;
+    currentNP = 0;
+    targetNP = 1;
+    extraCopies = 0;
+    pityMode = 'done';
+    pityDoneStr = '0';
+    remainingStr = t > 0 ? String(t) : '';
+    bonusStr = '0';
+    sqStr = '300';
+    ticketsStr = '0';
+    paidKnown = false;
+    paidSqStr = '';
+    plannedDailyStr = '0';
+    slotsKnown = false;
+    dailySlotsStr = '';
+    budgetMode = 'wallet';
+    manualPullsStr = '100';
+    scopeIds = { pity: 'pity-scope-main', bonus: 'bonus-scope-main', daily: 'daily-scope-main', lineup: 'na-2026-07-04-solo-ssr', period: 'current' };
+    kindState = 'currentLineup';
+    transitionState = 'fresh';
+    exceptionIdState = undefined;
+    guaranteeUsedState = false;
+    labelState = undefined;
+    endsOnState = undefined;
+    guaranteeOverride = null;
+    importNotices = [];
+    importBannerDismissed = true;
+    importedFromLink = false;
+    preservedExtras = [];
+    protectedQuery = null;
+    protectedEncoding = null;
+    history.replaceState(null, '', `${window.location.pathname}${window.location.hash}`);
+    lastSeenSearch = window.location.search;
   }
 </script>
 
@@ -548,12 +749,15 @@
     {/if}
   </section>
 
-  {#if !importBannerDismissed && importNotices.length > 0}
+  {#if !importBannerDismissed && (importNotices.length > 0 || importedFromLink)}
     <div class="import-banner" role="status">
       <p><strong>You opened a shared plan.</strong></p>
       {#each [...new Set(importNotices.map(noticeText))] as line (line)}
         <p>{line}</p>
       {/each}
+      {#if importedFromLink && importNotices.length === 0}
+        <p>These settings came from the link.</p>
+      {/if}
       {#if transitionState === 'carried-exception'}
         <p>
           This link claims a carry-over from an earlier banner ({exceptionIdState}). We cannot check it from the link.
@@ -562,13 +766,23 @@
         <div class="chip-row">
           <button type="button" class="chip-btn" onclick={() => (importBannerDismissed = true)}>Keep as claimed</button>
           <button type="button" class="chip-btn" onclick={applyBadgeReset}>Reset counts to zero</button>
+          <button type="button" class="chip-btn" onclick={resetToDefaults}>Start fresh</button>
+        </div>
+      {:else}
+        <div class="chip-row">
+          <button type="button" class="chip-btn" onclick={() => (importBannerDismissed = true)}>Keep this plan</button>
+          <button type="button" class="chip-btn" onclick={resetToDefaults}>Start fresh</button>
         </div>
       {/if}
     </div>
   {/if}
 
   <div class="panels">
-    <Panel title="Server and chance" helpId="help-server" help="Chances differ by server and banner. Use the chance from this banner's Summon Details.">
+    <div class="panel-wide">
+      <Panel title="Your plan">
+        <div class="input-sections">
+          <section class="input-section" aria-labelledby="input-server-title">
+            <h3 class="section-title" id="input-server-title">Server and chance</h3>
       <SegmentedControl
         label="Server"
         id="server"
@@ -593,7 +807,7 @@
         />
       </div>
       {#if rateMode === 'custom'}
-        <Field label="Your chance" id="custom-rate" help="Type the percent from Summon Details, like 0.8. The guaranteed copy is off for custom chances, unless you tick the box below." error={fieldError('valuePerPull-invalid')}>
+        <Field label="Your chance" id="custom-rate" error={fieldError('valuePerPull-invalid')}>
           <div class="input-suffix">
             <input
               id="custom-rate"
@@ -601,7 +815,7 @@
               inputmode="decimal"
               bind:value={customRateStr}
               placeholder={String(ruleset.rates.soloSSR * 100)}
-              aria-describedby={descFor('custom-rate', true, !!fieldError('valuePerPull-invalid'))}
+              aria-describedby={descFor('custom-rate', false, !!fieldError('valuePerPull-invalid'))}
               aria-invalid={!!fieldError('valuePerPull-invalid')}
             />
             <span class="suffix" aria-hidden="true">%</span>
@@ -626,9 +840,9 @@
         <p class="field-hint">No guaranteed copy is counted for custom chances, unless you tick the box above.</p>
       {/if}
       <p class="field-hint">Rules checked on {ruleset.verifiedAsOf}</p>
-    </Panel>
-
-    <Panel title="Copies" helpId="help-copies" help="The first copy is level 1. The fifth copy is level 5, which is the max.">
+          </section>
+          <section class="input-section" aria-labelledby="input-copies-title">
+            <h3 class="section-title" id="input-copies-title">Copies</h3>
       <Stepper label="Copies you own now" id="copies-owned" value={currentNP} min={0} max={5} onChange={(n) => (currentNP = n)} />
       <Stepper label="Copies you want" id="target-copies" value={targetNP} min={1} max={5} onChange={(n) => (targetNP = n)} />
       {#if targetNP === 5}
@@ -641,9 +855,9 @@
       {#if fieldError('extraCopiesBeyondNP5-requires-targetNP5')}
         <p class="field-error">{fieldError('extraCopiesBeyondNP5-requires-targetNP5')}</p>
       {/if}
-    </Panel>
-
-    <Panel title="Pulls toward the guaranteed copy" helpId="help-pity" help="This count resets when the featured Servant appears. Other servants do not reset it.">
+          </section>
+          <section class="input-section" aria-labelledby="input-pity-title">
+            <h3 class="section-title" id="input-pity-title">Pulls toward the guaranteed copy</h3>
       {#if pityApplicable}
         <SegmentedControl
           label="Count pulls as"
@@ -662,7 +876,7 @@
             hint={pityApplicable ? undefined : 'Not used here. No guaranteed copy applies in this mode/ruleset.'}
             error={fieldError('pityDone-invalid')}
           >
-            <input id="pity-done" type="text" inputmode="numeric" bind:value={pityDoneStr} disabled={!pityApplicable} aria-describedby={descFor('pity-done', true, !!fieldError('pityDone-invalid'))} aria-invalid={!!fieldError('pityDone-invalid')} />
+            <input id="pity-done" type="text" inputmode="numeric" bind:value={pityDoneStr} disabled={!pityApplicable} aria-describedby={descFor('pity-done', !pityApplicable, !!fieldError('pityDone-invalid'))} aria-invalid={!!fieldError('pityDone-invalid')} />
           </Field>
         {:else}
           <Field
@@ -687,11 +901,11 @@
       </fieldset>
       <p class="field-hint">Reset only changes this count. Update copies owned when you pull the featured Servant.</p>
       <Field label="Free pull progress" id="bonus-progress" help="Every 10 pulls earns 1 free pull." error={fieldError('bonusProgress-invalid')}>
-        <input id="bonus-progress" type="text" inputmode="numeric" bind:value={bonusStr} aria-describedby={descFor('bonus-progress', true, !!fieldError('bonusProgress-invalid'))} aria-invalid={!!fieldError('bonusProgress-invalid')} />
+        <input id="bonus-progress" type="text" inputmode="numeric" bind:value={bonusStr} aria-describedby={descFor('bonus-progress', false, !!fieldError('bonusProgress-invalid'))} aria-invalid={!!fieldError('bonusProgress-invalid')} />
       </Field>
-    </Panel>
-
-    <Panel title="What you have" helpId="help-resources" help="Daily pulls cost 1 Paid SQ each. Paid SQ is SQ you bought.">
+          </section>
+          <section class="input-section" aria-labelledby="input-resources-title">
+            <h3 class="section-title" id="input-resources-title">What you have</h3>
       <SegmentedControl
         label="Count from"
         id="counting-from"
@@ -730,10 +944,9 @@
         <Field
           label="Days of daily pulls left"
           id="daily-slots"
-          help="Count chances the same way: unused is 1, already used is 0."
           error={slotsKnown ? fieldError('dailySlotsRemaining-invalid') : undefined}
         >
-          <input id="daily-slots" type="text" inputmode="numeric" bind:value={dailySlotsStr} disabled={!slotsKnown} aria-describedby={descFor('daily-slots', true, slotsKnown && !!fieldError('dailySlotsRemaining-invalid'))} aria-invalid={slotsKnown && !!fieldError('dailySlotsRemaining-invalid')} />
+          <input id="daily-slots" type="text" inputmode="numeric" bind:value={dailySlotsStr} disabled={!slotsKnown} aria-describedby={descFor('daily-slots', false, slotsKnown && !!fieldError('dailySlotsRemaining-invalid'))} aria-invalid={slotsKnown && !!fieldError('dailySlotsRemaining-invalid')} />
         </Field>
       </fieldset>
       {#if budgetMode === 'manualPulls'}
@@ -741,7 +954,10 @@
           <input id="manual-pulls" type="text" inputmode="numeric" bind:value={manualPullsStr} aria-describedby={descFor('manual-pulls', true, !!fieldError('manualPulls-invalid'))} aria-invalid={!!fieldError('manualPulls-invalid')} />
         </Field>
       {/if}
-    </Panel>
+          </section>
+        </div>
+      </Panel>
+    </div>
 
     <div class="panel-wide" id="odds">
       <Panel title="Your odds">
@@ -779,7 +995,29 @@
           <p>Fix these entries to see your odds:</p>
           <AssumptionList items={[...new Set(computed.validation.errors)].map(errorText)} />
         {/if}
+        {#if computed.validation.scenario}
+          <div class="share-row">
+            <button type="button" class="copy-btn" onclick={copyLink}>{linkCopied ? 'Link copied' : 'Copy link'}</button>
+            <p class="share-note">Anyone with this link can see these settings.</p>
+          </div>
+        {/if}
       </Panel>
     </div>
+
+    {#if chartModel && chartSvg}
+      <div class="panel-wide" id="chart">
+        <Panel title="Your chance as pulls grow">
+          <figure class="chart-figure">
+            <div role="img" aria-label={chartModel.ariaLabel}>{@html chartSvg}</div>
+          </figure>
+          <ul class="chart-annotations">
+            {#each chartModel.annotations as line (line)}
+              <li>{line}</li>
+            {/each}
+          </ul>
+          <p class="field-hint">The table above has the same numbers.</p>
+        </Panel>
+      </div>
+    {/if}
   </div>
 </div>
