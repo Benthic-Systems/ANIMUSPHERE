@@ -14,14 +14,15 @@ Fate/Grand Order.
 
 ## Status
 
-Phase 0 contracts freeze (plan v7, five external audit rounds): schema, rulesets, engine,
-cost solvers, URL codec, continuity resolver, theme tokens, CI — implemented with tests.
-The full calculator UI lands in Phase 1; its acceptance items (rendered copy from the
-frozen builders, 320px visual regression with the real table, self-hosted fonts) are
-named Phase 1 gates in `docs/contracts.md`, not Phase 0 claims. No license has been
-chosen yet (`package.json` is `UNLICENSED` + private) — maintainer decision pending.
-See `docs/ANIMUSPHERE-plan-v7.md` (§13 is the Phase 0 exit checklist) and
-`docs/contracts.md`.
+Phase 1 core launch (plan v7 §9): the calculator UI is live in the Svelte island — hero
+percentile table, server/rate, target copies, pity counter + bonus, wallet/manual-pulls
+inputs, forward strip, assumptions layering, and copy-as-text sharing — all on the Phase 0
+frozen contracts (schema, rulesets, engine, solvers, codec, resolver) with tests.
+Remaining Phase 1 follow-up: an automated 320px visual-regression harness (manual 320px
+verification done; see `docs/contracts.md` deferred gates). Share URLs (Phase 2),
+comparison (Phase 3), and SR targets (verification-gated, Phase 4) are not in yet.
+No license has been chosen yet (`package.json` is `UNLICENSED` + private) — maintainer
+decision pending. See `docs/ANIMUSPHERE-plan-v7.md` and `docs/contracts.md`.
 
 ## Local development
 

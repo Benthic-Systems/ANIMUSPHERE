@@ -19,12 +19,12 @@ const description =
     <meta property="og:type" content="website" />
   </head>
   <body>
-    <header aria-label="ANIMUSPHERE — unofficial FGO summon odds calculator (fan tool)">
+    <header class="site-header" aria-label="ANIMUSPHERE — unofficial FGO summon odds calculator (fan tool)">
       <h1 class="display">ANIMUSPHERE</h1>
       <p>— unofficial FGO summon odds calculator (fan tool)</p>
     </header>
 
-    <main>
+    <main class="site-main">
       <!-- Fallback skeleton + noscript are static Astro-shell markup OUTSIDE the
            client-only island (plan §7). The island removes the skeleton on mount. -->
       <div data-shell-skeleton aria-hidden="true">
@@ -43,7 +43,7 @@ const description =
       <Calculator client:only="svelte" />
     </main>
 
-    <footer>
+    <footer class="site-footer">
       <p>
         ANIMUSPHERE is an unofficial, non-commercial fan project, not affiliated with or endorsed
         by TYPE-MOON, Aniplex, Lasengle, or the FGO Project. “Fate/Grand Order” and related names

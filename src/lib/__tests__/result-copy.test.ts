@@ -1,10 +1,14 @@
 import { describe, expect, it } from 'vitest';
 import {
+  buildShareText,
   customModeWarning,
   ELEVEN_PULL_CAVEAT,
+  formatPercent,
+  forwardStripText,
   scopedConversionSentence,
   ticketEvidenceSentence,
   VALIDITY_CHIP,
+  walletReadoutText,
 } from '../copy';
 import { RULESET_NA_2026_07_04 } from '../rulesets';
 import { buildResult } from '../result';
@@ -64,6 +68,41 @@ describe('copy builders', () => {
 
   it('validity chip states carry is not modelled', () => {
     expect(VALIDITY_CHIP).toContain('Carry across periods is not modelled here');
+  });
+
+  it('percent formatter obeys structural certainty', () => {
+    expect(formatPercent(1, 330, 330)).toBe('100%');
+    expect(formatPercent(0.999999, null, 4661)).not.toBe('100%');
+    expect(formatPercent(0.78, 330, 73)).toBe('78%');
+  });
+
+  it('forward strip text, wallet and manual variants', () => {
+    expect(
+      forwardStripText({ counted: 73, cdf: 0.78, certainAt: 330, currentNP: 0, targetNP: 2, additionalCopies: 2, manual: false }),
+    ).toBe('With your 73 pulls: 78% chance of getting the 2 copies you still need.');
+    expect(
+      forwardStripText({ counted: 100, cdf: 0.5, certainAt: null, currentNP: 1, targetNP: 3, additionalCopies: 2, manual: true }),
+    ).toContain('manually-entered pulls');
+    expect(
+      forwardStripText({ counted: 100, cdf: 0.5, certainAt: null, currentNP: 1, targetNP: 3, additionalCopies: 2, manual: true }),
+    ).toContain('reaching NP3 (2 copies to go)');
+  });
+
+  it('wallet readout from breakdown', () => {
+    expect(walletReadoutText({ manual: false, ticketsUsed: 23, sqSpent: 900, countedObtained: 353, bonusPulls: 30 })).toBe(
+      '23 tickets + 900 SQ → 353 pulls (incl. 30 bonus pulls).',
+    );
+    expect(walletReadoutText({ manual: true, manualPulls: 42 })).toBe('42 pulls (manual count).');
+  });
+
+  it('share text carries title line 1 and guarantee row', () => {
+    const r = buildResult(makeScenario(), RULESET_NA_2026_07_04);
+    const text = buildShareText(r);
+    expect(text.split('\n')[0]).toBe('ANIMUSPHERE — unofficial FGO summon odds calculator (fan tool)');
+    expect(text).toContain('Guarantee: by 330 pulls (hard pity)');
+    expect(text).toContain('90%: 287 pulls — ');
+    expect(r.guaranteeBreakdown?.sqSpent).toBe(900);
+    expect(r.expectedBreakdown?.countedObtained).toBeGreaterThanOrEqual(116);
   });
 
   it('ticket evidence sentence only when not official', () => {

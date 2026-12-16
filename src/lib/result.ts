@@ -13,7 +13,10 @@ export interface AssembledResult {
   structural: StructuralCertainty;
   expectedPulls: number | null;
   quantiles: { q: number; pulls: number | null }[];
+  expectedBreakdown: SpendBreakdown | null; // inverse at rounded expected pulls (null: manual/never)
+  guaranteeBreakdown: SpendBreakdown | null; // inverse at the guarantee-row pull count (null: manual/no finite guarantee)
   forward: SpendBreakdown | null; // null in manualPulls mode (plan §3)
+  forwardCdf: number | null; // CDF at the forward/manual pull count, for the headline strip
   inverseByQuantile: { q: number; pulls: number | null; breakdown: SpendBreakdown | null }[];
   assumptionsApplied: string[];
 }
@@ -62,13 +65,33 @@ export function buildResult(
     if (n.startsWith('carried-exception-asserted:')) assumptionsApplied.push(n);
   }
 
+  const expectedBreakdown =
+    manual || evaluated.expectedPulls === null
+      ? null
+      : solveInverse(Math.max(0, Math.round(evaluated.expectedPulls)), scenario.wallet, ruleset, scenario.counters.bonusProgress);
+
+  const guaranteePulls = evaluated.structural.certainAt ?? evaluated.structural.firstCopyPityGuaranteedAt;
+  const guaranteeBreakdown =
+    manual || guaranteePulls === null
+      ? null
+      : solveInverse(guaranteePulls, scenario.wallet, ruleset, scenario.counters.bonusProgress);
+
+  const forwardCdf = manual
+    ? evaluated.cdfAt(scenario.budget.source === 'manualPulls' ? scenario.budget.manualPulls : 0)
+    : forward
+      ? evaluated.cdfAt(forward.countedObtained)
+      : null;
+
   return {
     scenario,
     ruleset,
     additionalCopies: additionalCopiesOf(scenario),
     structural: evaluated.structural,
     expectedPulls: evaluated.expectedPulls,
+    forwardCdf,
     quantiles: QUANTILES.map((q) => ({ q, pulls: evaluated.quantile(q) })),
+    expectedBreakdown,
+    guaranteeBreakdown,
     forward,
     inverseByQuantile,
     assumptionsApplied,

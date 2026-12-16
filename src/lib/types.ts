@@ -87,6 +87,14 @@ export interface Scenario {
   endsOn?: string; // display-only staleness flag for shared links
 }
 
+export interface PercentileRow {
+  label: string;
+  pulls: string;
+  sq: string;
+  subtext?: string;
+  kind?: 'normal' | 'expected' | 'guarantee';
+}
+
 export interface ValidationResult {
   ok: boolean;
   scenario?: Scenario;

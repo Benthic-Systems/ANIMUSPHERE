@@ -38,6 +38,125 @@ export function scopedConversionSentence(ruleset: Ruleset): string {
 export const VALIDITY_CHIP =
   'Valid only while this pickup scope is active at this rate. Counters normally reset on lineup change/banner end — some banners carry pity/+1 across repeated periods; check this banner\u2019s Summon Details. Carry across periods is not modelled here — enter your current counts for this lineup.';
 
+const fmtInt = (n: number) => Math.round(n).toLocaleString('en-US');
+
+/** Plan §4 percent formatter: "100%" only under structural certainty. */
+export function formatPercent(cdf: number, certainAt: number | null, atPulls: number): string {
+  if (certainAt !== null && atPulls >= certainAt) return '100%';
+  const pct = cdf * 100;
+  if (pct >= 99.995) return '>99.99%';
+  if (pct >= 99.95) return '>99.9%';
+  return `${Math.round(pct)}%`;
+}
+
+export interface ForwardStripInput {
+  counted: number;
+  cdf: number;
+  certainAt: number | null;
+  currentNP: number;
+  targetNP: number;
+  additionalCopies: number;
+  manual: boolean;
+}
+
+/** §6 forward strip, generated text. */
+export function forwardStripText(input: ForwardStripInput): string {
+  if (input.additionalCopies === 0) {
+    return 'You already have the copies you are tracking.';
+  }
+  const pct = formatPercent(input.cdf, input.certainAt, input.counted);
+  const source = input.manual ? 'manually-entered pulls' : 'pulls';
+  const goal =
+    input.currentNP > 0
+      ? `reaching NP${input.targetNP} (${input.additionalCopies} ${input.additionalCopies === 1 ? 'copy' : 'copies'} to go)`
+      : `getting the ${input.additionalCopies} ${input.additionalCopies === 1 ? 'copy' : 'copies'} you still need`;
+  return `With your ${fmtInt(input.counted)} ${source}: ${pct} chance of ${goal}.`;
+}
+
+/** §6 wallet readout, generated from the engine breakdown (never hand-computed in UI). */
+export function walletReadoutText(args: {
+  manual: boolean;
+  manualPulls?: number;
+  ticketsUsed?: number;
+  sqSpent?: number;
+  countedObtained?: number;
+  bonusPulls?: number;
+}): string {
+  if (args.manual) return `${fmtInt(args.manualPulls ?? 0)} pulls (manual count).`;
+  const bonus = (args.bonusPulls ?? 0) > 0 ? ` (incl. ${args.bonusPulls} bonus pull${args.bonusPulls === 1 ? '' : 's'})` : '';
+  return `${fmtInt(args.ticketsUsed ?? 0)} tickets + ${fmtInt(args.sqSpent ?? 0)} SQ → ${fmtInt(args.countedObtained ?? 0)} pulls${bonus}.`;
+}
+
+/** Human-readable assumption lines from `assumptionsApplied[]` tokens (§6 layering). */
+export function assumptionLines(
+  tokens: readonly string[],
+  ruleset: Ruleset,
+): string[] {
+  return tokens.map((token) => {
+    if (token.startsWith('ruleset:')) return `Ruleset ${token.slice('ruleset:'.length)}`;
+    if (token.startsWith('verified-as-of:')) return `Rules verified as of ${token.slice('verified-as-of:'.length)}`;
+    if (token.startsWith('rate:preset:solo-ssr:')) return 'Rate: Featured SSR, solo rate-up (preset)';
+    if (token.startsWith('rate:custom:')) {
+      const pct = Number(token.slice('rate:custom:'.length)) * 100;
+      return `Rate: custom ${Number.isFinite(pct) ? pct : token.slice('rate:custom:'.length)}% per pull`;
+    }
+    if (token === 'guarantee:specific') return `Guarantee: ${ruleset.pity.threshold}-summon target pity modelled`;
+    if (token === 'guarantee:none') return 'Guarantee: no hard pity modelled for this target';
+    if (token === 'spend:ticketsFirst') return 'Tickets are spent first';
+    if (token === 'continuity-exceptions:not-modelled-v1') return 'Carry across periods is not modelled in this version';
+    if (token.startsWith('ticket-advances-bonus:')) return ticketEvidenceSentence(ruleset) ?? 'Tickets advance bonus progress';
+    if (token === 'daily-assumes-paid-sq') return 'Daily pulls include an assumed amount of Paid SQ (split not entered)';
+    if (token === 'custom-guarantee-opt-in:hypothetical') return 'Hypothetical guarantee applied at your request';
+    if (token.startsWith('budget:manualPulls:')) return 'Pull count entered manually';
+    if (token.startsWith('carried-exception-asserted:')) return 'Carried-exception continuation asserted by the shared link (not verified)';
+    return token;
+  });
+}
+
+/**
+ * Copy-as-text sharing (Phase 1 interim; Phase 2 adds share URLs).
+ * Line 1 is the travelling title qualifier (plan §11).
+ */
+export function buildShareText(result: {
+  ruleset: Ruleset;
+  additionalCopies: number;
+  expectedPulls: number | null;
+  quantiles: { q: number; pulls: number | null }[];
+  inverseByQuantile: { q: number; pulls: number | null; breakdown: { sqSpent: number; countedObtained: number } | null }[];
+  structural: { certainAt: number | null; guaranteeBasis: string | null; firstCopyPityGuaranteedAt: number | null };
+  assumptionsApplied: string[];
+  scenario: { target: { currentNP: number; targetNP: number }; counters: { pityDone: number; bonusProgress: number } };
+}): string {
+  const lines: string[] = [
+    'ANIMUSPHERE — unofficial FGO summon odds calculator (fan tool)',
+    '',
+    `Target: ${result.additionalCopies} additional ${result.additionalCopies === 1 ? 'copy' : 'copies'} (NP${result.scenario.target.currentNP} → NP${result.scenario.target.targetNP}), pity ${result.scenario.counters.pityDone}, bonus progress ${result.scenario.counters.bonusProgress}.`,
+    `Ruleset: ${result.ruleset.id} (verified as of ${result.ruleset.verifiedAsOf}).`,
+    '',
+  ];
+  const labels: Record<number, string> = { 0.5: '50%', 0.75: '75%', 0.9: '90%', 0.95: '95%', 0.99: '99%' };
+  for (const item of result.inverseByQuantile) {
+    const pulls = item.pulls === null ? '—' : fmtInt(item.pulls);
+    const sq = item.breakdown === null ? '—' : `${fmtInt(item.breakdown.sqSpent)} SQ`;
+    lines.push(`${labels[item.q] ?? item.q}: ${pulls} pulls — ${sq}`);
+  }
+  if (result.expectedPulls !== null) lines.push(`Expected average: ${fmtInt(result.expectedPulls)} pulls (long-run average, not a typical banner).`);
+  if (result.structural.certainAt !== null) {
+    lines.push(`Guarantee: by ${fmtInt(result.structural.certainAt)} pulls (${result.structural.guaranteeBasis === 'rate-one' ? 'rate certainty' : 'hard pity'}).`);
+  } else if (result.structural.firstCopyPityGuaranteedAt !== null) {
+    lines.push(`First copy guaranteed by pity at ${fmtInt(result.structural.firstCopyPityGuaranteedAt)} pulls; later copies have no finite guarantee.`);
+  } else {
+    lines.push('Guarantee: no finite guarantee in this mode.');
+  }
+  lines.push('', 'Assumptions:');
+  for (const line of assumptionLines(result.assumptionsApplied, result.ruleset)) lines.push(`- ${line}`);
+  lines.push(
+    '',
+    'Rates and guarantee rules are paraphrased summaries — verify them in your in-game Summon Details, which differ by server, banner, and date.',
+  );
+  return lines.join('\n');
+}
+
 /** §3 ticket-evidence appendage (only when evidence is not official). */
 export function ticketEvidenceSentence(ruleset: Ruleset): string | null {
   if (ruleset.cost.ticketAdvancesBonusEvidence === 'official') return null;

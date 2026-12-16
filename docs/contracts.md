@@ -48,10 +48,13 @@ canonicalisation (before it) follows plan §5 ordering.
 These plan §13/§7 items are explicitly deferred behind named phases; Phase 0 does not
 claim them:
 
-- **Phase 1:** rendering the frozen copy/result builders into the hero table and inputs;
-  320px visual regression against the real table (long labels, large pull/SQ values);
-  self-hosted fonts with recorded licence/subset (Phase 0 uses system stacks);
-  export line 1 travelling qualifier.
+- **Phase 1 (core launch UI landed):** hero percentile table, all wallet/pity/rate inputs,
+  forward strip + wallet readout, assumptions layering, copy-as-text sharing with the
+  travelling title line — implemented in `Calculator.svelte` over `buildResult()`/copy
+  builders. Self-hosted fonts done (`docs/fonts.md`). 320px layout manually verified
+  against the real table on 2026-12-16 (squeezed-320 + iframe screenshots; labels wrap,
+  no horizontal overflow); an *automated* visual-regression harness (Playwright) remains
+  a Phase 1 follow-up gate before it can be called CI evidence.
 - **Phase 2:** share-link write-back UI, chart rendering, hostile-label SVG fixture in
   the chart builder.
 - **Phase 3:** comparison UI and its Playwright smoke test.
