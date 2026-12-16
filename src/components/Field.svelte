@@ -1,16 +1,24 @@
 <script lang="ts">
   import type { Snippet } from 'svelte';
+  import HelpTip from './HelpTip.svelte';
   let {
     label,
     id,
     hint,
+    help,
+    helpAriaLabel,
     error,
     children,
-  }: { label: string; id: string; hint?: string; error?: string; children: Snippet } = $props();
+  }: { label: string; id: string; hint?: string; help?: string; helpAriaLabel?: string; error?: string; children: Snippet } = $props();
 </script>
 
 <div class="field">
-  <label for={id}>{label}</label>
+  <div class="field-label-row">
+    <label for={id}>{label}</label>
+    {#if help}
+      <HelpTip id={`${id}-help`} text={help} ariaLabel={helpAriaLabel ?? `Help for ${label}`} />
+    {/if}
+  </div>
   {@render children()}
   {#if hint}
     <p class="field-hint" id={`${id}-hint`}>{hint}</p>

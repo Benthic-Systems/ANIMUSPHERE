@@ -1,9 +1,17 @@
 <script lang="ts">
   import type { Snippet } from 'svelte';
-  let { title, children }: { title?: string; children: Snippet } = $props();
+  import HelpTip from './HelpTip.svelte';
+  let { title, help, helpId, children }: { title?: string; help?: string; helpId?: string; children: Snippet } = $props();
 </script>
 
 <section class="panel">
-  {#if title}<h2 class="panel-title">{title}</h2>{/if}
+  {#if title}
+    <div class="panel-title-row">
+      <h2 class="panel-title">{title}</h2>
+      {#if help && helpId}
+        <HelpTip id={helpId} text={help} ariaLabel={`Help for ${title}`} />
+      {/if}
+    </div>
+  {/if}
   {@render children()}
 </section>

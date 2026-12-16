@@ -51,8 +51,8 @@ describe('buildResult assumptionsApplied', () => {
 
 describe('copy builders', () => {
   it('11-pull caveat wording', () => {
-    expect(ELEVEN_PULL_CAVEAT).toContain('not exact in-game odds');
-    expect(ELEVEN_PULL_CAVEAT).toContain('direction and size of any difference are not disclosed');
+    expect(ELEVEN_PULL_CAVEAT).toContain('not exact game odds');
+    expect(ELEVEN_PULL_CAVEAT).toContain('We do not know if the real odds are higher or lower');
   });
 
   it('custom-mode warning, plain and hypothetical', () => {
@@ -63,11 +63,11 @@ describe('copy builders', () => {
 
   it('scoped conversion sentence interpolates ruleset values', () => {
     const sentence = scopedConversionSentence(RULESET_NA_2026_07_04);
-    expect(sentence).toContain('300 such summons (= 900 SQ) earn 30 +1 bonus summons = 330 counted summons');
+    expect(sentence).toContain('300 pulls (900 SQ) earn 30 free pulls. Total 330.');
   });
 
   it('validity chip states carry is not modelled', () => {
-    expect(VALIDITY_CHIP).toContain('not modelled here');
+    expect(VALIDITY_CHIP).toContain('We do not carry counts over');
   });
 
   it('percent formatter obeys structural certainty', () => {
@@ -91,7 +91,7 @@ describe('copy builders', () => {
 
   it('wallet readout from breakdown', () => {
     expect(walletReadoutText({ manual: false, ticketsUsed: 23, sqSpent: 900, countedObtained: 353, bonusPulls: 30 })).toBe(
-      '23 tickets + 900 SQ → 353 pulls (incl. 30 bonus pulls).',
+      '23 tickets + 900 SQ → 353 pulls (including 30 free pulls).',
     );
     expect(walletReadoutText({ manual: true, manualPulls: 42 })).toBe('42 pulls (manual count).');
   });
@@ -100,9 +100,9 @@ describe('copy builders', () => {
     const r = buildResult(makeScenario(), RULESET_NA_2026_07_04);
     const text = buildShareText(r);
     expect(text.split('\n')[0]).toBe('ANIMUSPHERE');
-    expect(text).toContain('Guarantee: by 330 pulls (900 SQ) (hard pity)');
-    expect(text).toContain('Expected average: 116 pulls - 318 SQ');
-    expect(text).toContain('90% ★ planning point, where many players aim: 287 pulls - 783 SQ');
+    expect(text).toContain('Guaranteed copy: by 330 pulls (900 SQ).');
+    expect(text).toContain('Average: 116 pulls - 318 SQ');
+    expect(text).toContain('90% (most people aim here): 287 pulls - 783 SQ');
     expect(text.match(/unofficial FGO summon odds calculator/g)).toHaveLength(1); // once, at the end
     expect(r.guaranteeBreakdown?.sqSpent).toBe(900);
     expect(r.expectedBreakdown?.countedObtained).toBeGreaterThanOrEqual(116);

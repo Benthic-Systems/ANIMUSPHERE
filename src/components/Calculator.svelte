@@ -330,9 +330,9 @@
     const r = computed.result;
     if (!r) return [];
     const labels: Record<number, string> = {
-      0.5: 'Median - 50%',
+      0.5: '50% (half the time)',
       0.75: '75%',
-      0.9: '90% ★ planning point, where many players aim',
+      0.9: '90% (most people aim here)',
       0.95: '95%',
       0.99: '99%',
     };
@@ -357,38 +357,33 @@
     });
     const expDaily = r.expectedBreakdown?.dailyAssumesPaidSq ? ' · incl. assumed Paid SQ' : '';
     rows.push({
-      label: 'Expected average',
+      label: 'Average',
       pulls: r.expectedPulls === null ? '-' : fmt(r.expectedPulls),
       sq: r.expectedBreakdown === null ? '-' : `${fmt(r.expectedBreakdown.sqSpent)} SQ`,
-      subtext: `long-run average, not a typical banner${expDaily}`,
+      subtext: `Average over many games. Not a typical banner.${expDaily}`,
       kind: 'expected',
     });
     const st = r.structural;
     const gSq = r.guaranteeBreakdown === null ? '-' : `${fmt(r.guaranteeBreakdown.sqSpent)} SQ`;
     if (st.certainAt !== null && st.guaranteeBasis === 'pity') {
-      rows.push({ label: 'Guaranteed by pity', pulls: fmt(st.certainAt), sq: gSq, kind: 'guarantee' });
+      rows.push({ label: 'Guaranteed copy', pulls: fmt(st.certainAt), sq: gSq, kind: 'guarantee' });
     } else if (st.certainAt !== null && st.guaranteeBasis === 'rate-one') {
-      rows.push({ label: 'Certain by rate (every pull hits)', pulls: fmt(st.certainAt), sq: gSq, kind: 'guarantee' });
+      rows.push({ label: 'Sure thing (every pull works)', pulls: fmt(st.certainAt), sq: gSq, kind: 'guarantee' });
     } else if (st.firstCopyPityGuaranteedAt !== null) {
       rows.push({
-        label: 'First copy guaranteed by pity',
+        label: 'First copy guaranteed',
         pulls: fmt(st.firstCopyPityGuaranteedAt),
         sq: gSq,
-        subtext: `later copies: no finite guarantee${r.guaranteeBreakdown?.dailyAssumesPaidSq ? ' · incl. assumed Paid SQ' : ''}`,
+        subtext: `Later copies: no end guarantee${r.guaranteeBreakdown?.dailyAssumesPaidSq ? ' · may need Paid SQ' : ''}`,
         kind: 'guarantee',
       });
     } else {
-      rows.push({ label: 'No finite guarantee', pulls: '-', sq: '-', kind: 'guarantee' });
+      rows.push({ label: 'No guaranteed copy here', pulls: '-', sq: '-', kind: 'guarantee' });
     }
     return rows;
   });
 
-  const sqHeader = $derived.by(() => {
-    if (budgetMode === 'manualPulls') return 'SQ still needed';
-    const held = parseIntStrict(ticketsStr);
-    const n = Number.isFinite(held) ? held : 0;
-    return `SQ still needed (after using your ${fmt(n)} tickets first)`;
-  });
+  const sqHeader = 'SQ still needed';
 
   const assumptionDisplayLines = $derived(
     computed.result ? assumptionLines(computed.result.assumptionsApplied, ruleset) : [],
@@ -549,31 +544,31 @@
     {:else if computed.resultError}
       <p class="field-error">{computed.resultError}</p>
     {:else}
-      <HeadlineStrip text="Enter your banner and resources to see your odds." />
+      <HeadlineStrip text="Fill in the boxes to see your odds." />
     {/if}
   </section>
 
   {#if !importBannerDismissed && importNotices.length > 0}
     <div class="import-banner" role="status">
-      <p><strong>Viewing a shared scenario.</strong></p>
+      <p><strong>You opened a shared plan.</strong></p>
       {#each [...new Set(importNotices.map(noticeText))] as line (line)}
         <p>{line}</p>
       {/each}
       {#if transitionState === 'carried-exception'}
         <p>
-          Carried-exception continuation asserted by this link: {exceptionIdState}. Exception not in this ruleset's registry; not modelled in v1.
-          Not verifiable from the link alone. Counters are used as entered.
+          This link claims a carry-over from an earlier banner ({exceptionIdState}). We cannot check it from the link.
+          The counts are used as entered.
         </p>
         <div class="chip-row">
-          <button type="button" class="chip-btn" onclick={() => (importBannerDismissed = true)}>Keep as asserted</button>
-          <button type="button" class="chip-btn" onclick={applyBadgeReset}>Reset counters to a new scope</button>
+          <button type="button" class="chip-btn" onclick={() => (importBannerDismissed = true)}>Keep as claimed</button>
+          <button type="button" class="chip-btn" onclick={applyBadgeReset}>Reset counts to zero</button>
         </div>
       {/if}
     </div>
   {/if}
 
   <div class="panels">
-    <Panel title="Server and rate">
+    <Panel title="Server and chance" helpId="help-server" help="Chances differ by server and banner. Use the chance from this banner's Summon Details.">
       <SegmentedControl
         label="Server"
         id="server"
@@ -585,20 +580,20 @@
         <RadioCard
           selected={rateMode === 'preset'}
           tabIndex={rateMode === 'preset' ? 0 : -1}
-          title="Featured SSR, solo rate-up"
-          description={`${ruleset.rates.soloSSR * 100}% ≈ 1 in ${Math.round(1 / ruleset.rates.soloSSR)} pulls`}
+          title="Featured Servant, only one on the banner"
+          description={`${ruleset.rates.soloSSR * 100}% = about 1 in ${Math.round(1 / ruleset.rates.soloSSR)} pulls`}
           onSelect={() => setRateMode('preset')}
         />
         <RadioCard
           selected={rateMode === 'custom'}
           tabIndex={rateMode === 'custom' ? 0 : -1}
-          title="Custom rate"
-          description="From this banner's Summon Details"
+          title="My own chance"
+          description="Copy the chance from Summon Details"
           onSelect={() => setRateMode('custom')}
         />
       </div>
       {#if rateMode === 'custom'}
-        <Field label="Custom rate" id="custom-rate" hint="The guaranteed copy is off by default for custom rates." error={fieldError('valuePerPull-invalid')}>
+        <Field label="Your chance" id="custom-rate" help="Type the percent from Summon Details, like 0.8. The guaranteed copy is off for custom chances, unless you tick the box below." error={fieldError('valuePerPull-invalid')}>
           <div class="input-suffix">
             <input
               id="custom-rate"
@@ -626,19 +621,19 @@
         {/if}
         <label class="checkbox-row">
           <input type="checkbox" checked={hypothetical} onchange={(e) => setHypothetical(e.currentTarget.checked)} />
-          Apply a hypothetical guaranteed copy at my request (may not match any real banner)
+          Pretend there is a guaranteed copy (may not match any real banner)
         </label>
-        <p class="field-hint">No guaranteed copy is modelled for custom rates, unless you tick the box above.</p>
+        <p class="field-hint">No guaranteed copy is counted for custom chances, unless you tick the box above.</p>
       {/if}
-      <p class="field-hint">Rules verified as of {ruleset.verifiedAsOf} · effective {ruleset.effectiveFrom.slice(0, 10)}</p>
+      <p class="field-hint">Rules checked on {ruleset.verifiedAsOf}</p>
     </Panel>
 
-    <Panel title="Target copies">
-      <Stepper label="Copies already owned" id="copies-owned" value={currentNP} min={0} max={5} onChange={(n) => (currentNP = n)} />
-      <Stepper label="Target copies (NP level)" id="target-copies" value={targetNP} min={1} max={5} onChange={(n) => (targetNP = n)} />
+    <Panel title="Copies" helpId="help-copies" help="The first copy is level 1. The fifth copy is level 5, which is the max.">
+      <Stepper label="Copies you own now" id="copies-owned" value={currentNP} min={0} max={5} onChange={(n) => (currentNP = n)} />
+      <Stepper label="Copies you want" id="target-copies" value={targetNP} min={1} max={5} onChange={(n) => (targetNP = n)} />
       {#if targetNP === 5}
-        <Stepper label="Extra copies beyond NP5" id="extra-copies" value={extraCopies} min={0} max={5} onChange={(n) => (extraCopies = n)} />
-        <p class="field-hint">Copies past NP5 are duplicates, not a higher NP level.</p>
+        <Stepper label="Extra copies past the max" id="extra-copies" value={extraCopies} min={0} max={5} onChange={(n) => (extraCopies = n)} />
+        <p class="field-hint">Past the max level, extra copies are just duplicates.</p>
       {/if}
       {#if fieldError('currentNP-gt-targetNP')}
         <p class="field-error">{fieldError('currentNP-gt-targetNP')}</p>
@@ -648,12 +643,12 @@
       {/if}
     </Panel>
 
-    <Panel title="Pity counter and bonus">
+    <Panel title="Pulls toward the guaranteed copy" helpId="help-pity" help="This count resets when the featured Servant appears. Other servants do not reset it.">
       {#if pityApplicable}
         <SegmentedControl
-          label="Pity entry"
+          label="Count pulls as"
           id="pity-entry"
-          options={[{ value: 'done', label: 'Pulls done' }, { value: 'remaining', label: 'Pulls remaining until guaranteed' }]}
+          options={[{ value: 'done', label: 'Done' }, { value: 'remaining', label: 'Still needed' }]}
           value={effectivePityMode}
           onChange={(v) => setPityMode(v as 'done' | 'remaining')}
         />
@@ -661,20 +656,19 @@
       <fieldset class="fieldset" disabled={!pityApplicable} style="padding-bottom:0">
         {#if effectivePityMode === 'done'}
           <Field
-            label="Pulls already done on this banner"
+            label="Pulls you already did"
             id="pity-done"
-            hint={pityApplicable
-              ? 'Since the featured Servant last appeared. Other SSRs do not reset it. Rotating lineups reset it. Check Summon History on the banner screen.'
-              : 'Not used here. No guaranteed copy applies in this mode/ruleset.'}
+            help="Since the featured Servant last appeared. Other servants do not reset it. A rotating lineup resets it when the lineup changes. Check Summon History on the banner screen."
+            hint={pityApplicable ? undefined : 'Not used here. No guaranteed copy applies in this mode/ruleset.'}
             error={fieldError('pityDone-invalid')}
           >
             <input id="pity-done" type="text" inputmode="numeric" bind:value={pityDoneStr} disabled={!pityApplicable} aria-describedby={descFor('pity-done', true, !!fieldError('pityDone-invalid'))} aria-invalid={!!fieldError('pityDone-invalid')} />
           </Field>
         {:else}
           <Field
-            label="Pulls still needed for the guaranteed copy"
+            label="Pulls still needed"
             id="pity-remaining"
-            hint="We convert this to pulls done for you."
+            hint="We turn this into pulls done for you."
             error={fieldError('pityDone-invalid')}
           >
             <input id="pity-remaining" type="text" inputmode="numeric" bind:value={remainingStr} aria-describedby={descFor('pity-remaining', true, !!fieldError('pityDone-invalid'))} aria-invalid={!!fieldError('pityDone-invalid')} />
@@ -691,68 +685,68 @@
           <button type="button" class="chip-btn" disabled={!pityApplicable} onclick={resetPity}>Reset pity to 0</button>
         </div>
       </fieldset>
-      <p class="field-hint">Reset only changes this count. Update copies owned above when you pull the featured Servant.</p>
-      <Field label="Bonus progress (next free pull)" id="bonus-progress" hint="Every 10 pulls earns one free bonus pull." error={fieldError('bonusProgress-invalid')}>
+      <p class="field-hint">Reset only changes this count. Update copies owned when you pull the featured Servant.</p>
+      <Field label="Free pull progress" id="bonus-progress" help="Every 10 pulls earns 1 free pull." error={fieldError('bonusProgress-invalid')}>
         <input id="bonus-progress" type="text" inputmode="numeric" bind:value={bonusStr} aria-describedby={descFor('bonus-progress', true, !!fieldError('bonusProgress-invalid'))} aria-invalid={!!fieldError('bonusProgress-invalid')} />
       </Field>
     </Panel>
 
-    <Panel title="Resources">
+    <Panel title="What you have" helpId="help-resources" help="Daily pulls cost 1 Paid SQ each. Paid SQ is SQ you bought.">
       <SegmentedControl
-        label="Counting from"
+        label="Count from"
         id="counting-from"
-        options={[{ value: 'wallet', label: 'My wallet' }, { value: 'manualPulls', label: 'Manual pulls' }]}
+        options={[{ value: 'wallet', label: 'What I have' }, { value: 'manualPulls', label: 'I type a number' }]}
         value={budgetMode}
         onChange={(v) => (budgetMode = v as 'wallet' | 'manualPulls')}
       />
       <fieldset class="fieldset" disabled={budgetMode !== 'wallet'}>
         <div class="wallet-grid">
-          <Field label="Saint Quartz (total)" id="sq" error={fieldError('sq-invalid')}>
+          <Field label="Saint Quartz you have" id="sq" error={fieldError('sq-invalid')}>
             <input id="sq" type="text" inputmode="numeric" bind:value={sqStr} aria-describedby={descFor('sq', false, !!fieldError('sq-invalid'))} aria-invalid={!!fieldError('sq-invalid')} />
           </Field>
-          <Field label="Summon tickets" id="tickets" error={fieldError('tickets-invalid')}>
+          <Field label="Tickets you have" id="tickets" error={fieldError('tickets-invalid')}>
             <input id="tickets" type="text" inputmode="numeric" bind:value={ticketsStr} aria-describedby={descFor('tickets', false, !!fieldError('tickets-invalid'))} aria-invalid={!!fieldError('tickets-invalid')} />
           </Field>
         </div>
         <label class="checkbox-row">
           <input type="checkbox" bind:checked={paidKnown} />
-          I know how much of my SQ is paid
+          I know how many paid stones I have
         </label>
-        <Field label="Paid SQ (part of your total)" id="paid-sq" error={paidKnown ? fieldError('paidSq-invalid') : undefined}>
+        <Field label="Paid stones" id="paid-sq" help="Paid SQ is SQ you bought. Daily cheap pulls need Paid SQ." error={paidKnown ? fieldError('paidSq-invalid') : undefined}>
           <input id="paid-sq" type="text" inputmode="numeric" bind:value={paidSqStr} disabled={!paidKnown} aria-describedby={descFor('paid-sq', false, paidKnown && !!fieldError('paidSq-invalid'))} aria-invalid={paidKnown && !!fieldError('paidSq-invalid')} />
         </Field>
         <Field
-          label="Daily discounted pulls you still plan to use"
+          label="Daily cheap pulls still to use"
           id="planned-daily"
-          hint="Count each daily chance you have not used yet. A used pull is already in your pity count and its Paid SQ is spent. Usually one chance per day. On a JP lineup-change day there can be two: after midnight and at 4:00 a.m. Count each still left."
+          help="Count each daily chance you have not used yet. A used pull is already in your pull count and its Paid SQ is spent. Usually one chance a day. On a JP lineup-change day there can be two: after midnight and at 4:00 a.m."
           error={fieldError('plannedDailyPulls-invalid')}
         >
-          <input id="planned-daily" type="text" inputmode="numeric" bind:value={plannedDailyStr} aria-describedby={descFor('planned-daily', true, !!fieldError('plannedDailyPulls-invalid'))} aria-invalid={!!fieldError('plannedDailyPulls-invalid')} />
+          <input id="planned-daily" type="text" inputmode="numeric" bind:value={plannedDailyStr} aria-describedby={descFor('planned-daily', false, !!fieldError('plannedDailyPulls-invalid'))} aria-invalid={!!fieldError('plannedDailyPulls-invalid')} />
         </Field>
         <label class="checkbox-row">
           <input type="checkbox" bind:checked={slotsKnown} />
-          Cap daily pulls by the days left
+          Only count daily pulls for some days
         </label>
         <Field
-          label="Daily chances left (only if capping)"
+          label="Days of daily pulls left"
           id="daily-slots"
-          hint="Only if you want a cap. Count chances as above."
+          help="Count chances the same way: unused is 1, already used is 0."
           error={slotsKnown ? fieldError('dailySlotsRemaining-invalid') : undefined}
         >
           <input id="daily-slots" type="text" inputmode="numeric" bind:value={dailySlotsStr} disabled={!slotsKnown} aria-describedby={descFor('daily-slots', true, slotsKnown && !!fieldError('dailySlotsRemaining-invalid'))} aria-invalid={slotsKnown && !!fieldError('dailySlotsRemaining-invalid')} />
         </Field>
       </fieldset>
       {#if budgetMode === 'manualPulls'}
-        <Field label="Pulls available" id="manual-pulls" hint="Just type the total pulls you can spend." error={fieldError('manualPulls-invalid')}>
+        <Field label="Pulls you can spend" id="manual-pulls" error={fieldError('manualPulls-invalid')}>
           <input id="manual-pulls" type="text" inputmode="numeric" bind:value={manualPullsStr} aria-describedby={descFor('manual-pulls', true, !!fieldError('manualPulls-invalid'))} aria-invalid={!!fieldError('manualPulls-invalid')} />
         </Field>
       {/if}
     </Panel>
 
     <div class="panel-wide" id="odds">
-      <Panel title="Odds">
+      <Panel title="Your odds">
         {#if computed.result && computed.result.additionalCopies === 0}
-          <p>You already own the copies you are tracking. No further pulls are needed for this target.</p>
+          <p>You already have these copies. No more pulls are needed for this goal.</p>
         {:else if computed.result}
           <Badge text={VALIDITY_CHIP} />
           {#if computed.result.scenario.rate.source === 'custom'}
@@ -770,19 +764,19 @@
               {#if ticketEvidenceSentence(ruleset)}
                 <li>{ticketEvidenceSentence(ruleset)}</li>
               {/if}
-              <li>Daily pulls cost 1 Paid SQ, count toward pity, and do not advance the free bonus.</li>
-              <li>Counts reset when the lineup changes. Carry-over is not modelled here.</li>
-              <li>Summon History shows your count for the past 60 days (up to 500 entries). Older pulls need your own records.</li>
+              <li>Daily pulls cost 1 Paid SQ. They count toward the guaranteed copy. They do not count toward the free pull.</li>
+              <li>Counts reset when the banner changes. We do not carry counts over.</li>
+              <li>Summon History shows your count for the last 60 days (500 entries max). Older pulls need your own notes.</li>
             </ul>
           </Disclosure>
-          <FooterNote text="These numbers use what you entered. Check Summon Details for the real rules." />
+          <FooterNote text="These numbers use what you entered. Check Summon Details in game." />
           <button type="button" class="copy-btn" onclick={copyShareText}>
             {copied ? 'Copied' : 'Copy scenario as text'}
           </button>
         {:else if computed.resultError}
           <p class="field-error">{computed.resultError}</p>
         {:else if computed.validation.errors.length > 0}
-          <p>Fix the highlighted entries to see your odds:</p>
+          <p>Fix these entries to see your odds:</p>
           <AssumptionList items={[...new Set(computed.validation.errors)].map(errorText)} />
         {/if}
       </Panel>

@@ -6,7 +6,7 @@ import type { Ruleset } from './types';
 
 /** §2 11-pull caveat (plain wording; meaning unchanged). */
 export const ELEVEN_PULL_CAVEAT =
-  'We treat pulls before the guarantee as independent trials at your rate. The real rules for the guaranteed slot in 11-pulls are not public, so these percentages are estimates, not exact in-game odds. The direction and size of any difference are not disclosed.';
+  'We guess each pull on its own. The real 11-pull rules are secret, so these numbers are guesses, not exact game odds. We do not know if the real odds are higher or lower.';
 
 /** §6 custom-mode result-block warning (mandatory where results render/export). */
 export function customModeWarning(hypothetical: boolean): string {
@@ -27,16 +27,14 @@ export function scopedConversionSentence(ruleset: Ruleset): string {
   const bonuses = t / 11;
   const eligible = t - bonuses;
   return (
-    `From a fresh counter on this banner/lineup (pity 0, bonus progress 0, no tickets or daily pulls), ` +
-    `spending only on bonus-eligible summons bought with SQ: ${eligible} such summons (= ${eligible * ruleset.cost.singleSQ} SQ) ` +
-    `earn ${bonuses} +1 bonus summons = ${t} counted summons, enough to reach the guarantee. ` +
-    `Tickets, daily pulls, and existing progress change the total.`
+    `From zero, with only SQ: ${eligible} pulls (${eligible * ruleset.cost.singleSQ} SQ) earn ${bonuses} free pulls. ` +
+    `Total ${t}. That reaches the guaranteed copy. Tickets, daily pulls, and pulls already done change the total.`
   );
 }
 
 /** §6 validity chip above the table. */
 export const VALIDITY_CHIP =
-  'Valid for this banner and rate only. Counts reset when the lineup changes. Some banners carry counts over, but carry across periods is not modelled here. Check this banner\u2019s Summon Details.';
+  'Only for this banner and chance. Counts reset when the banner changes. We do not carry counts over. Check Summon Details in game.';
 
 const fmtInt = (n: number) => Math.round(n).toLocaleString('en-US');
 
@@ -83,7 +81,7 @@ export function walletReadoutText(args: {
   bonusPulls?: number;
 }): string {
   if (args.manual) return `${fmtInt(args.manualPulls ?? 0)} pulls (manual count).`;
-  const bonus = (args.bonusPulls ?? 0) > 0 ? ` (incl. ${args.bonusPulls} bonus pull${args.bonusPulls === 1 ? '' : 's'})` : '';
+  const bonus = (args.bonusPulls ?? 0) > 0 ? ` (including ${args.bonusPulls} free pull${args.bonusPulls === 1 ? '' : 's'})` : '';
   return `${fmtInt(args.ticketsUsed ?? 0)} tickets + ${fmtInt(args.sqSpent ?? 0)} SQ → ${fmtInt(args.countedObtained ?? 0)} pulls${bonus}.`;
 }
 
@@ -93,25 +91,25 @@ export function assumptionLines(
   ruleset: Ruleset,
 ): string[] {
   return tokens.map((token) => {
-    if (token.startsWith('ruleset:')) return `Ruleset ${token.slice('ruleset:'.length)}`;
-    if (token.startsWith('verified-as-of:')) return `Rules verified as of ${token.slice('verified-as-of:'.length)}`;
-    if (token.startsWith('rate:preset:solo-ssr:')) return 'Rate: Featured SSR, solo rate-up (preset)';
+    if (token.startsWith('ruleset:')) return `Server rules: ${token.slice('ruleset:'.length)}`;
+    if (token.startsWith('verified-as-of:')) return `Rules checked on ${token.slice('verified-as-of:'.length)}`;
+    if (token.startsWith('rate:preset:solo-ssr:')) return 'Chance: the normal featured chance';
     if (token.startsWith('rate:custom:')) {
       const pct = Number(token.slice('rate:custom:'.length)) * 100;
-      return `Rate: custom ${Number.isFinite(pct) ? pct : token.slice('rate:custom:'.length)}% per pull`;
+      return `Chance: your own ${Number.isFinite(pct) ? pct : token.slice('rate:custom:'.length)}%`;
     }
-    if (token === 'guarantee:specific') return `Guarantee: ${ruleset.pity.threshold}-summon target pity modelled`;
-    if (token === 'guarantee:none') return 'Guarantee: none modelled here';
-    if (token === 'spend:ticketsFirst') return 'Tickets are spent first';
-    if (token === 'bundle-pricing:canonical') return 'SQ cost assumes tickets and daily pulls first, then summons at the standard SQ price';
-    if (token.startsWith('pityDone-canonicalised')) return 'Pulls done is not used without a guarantee here, so it was set to 0';
-    if (token.startsWith('guaranteeUsed-canonicalised')) return 'Guarantee-used flag was cleared: it only applies to once-per-banner rules';
-    if (token === 'continuity-exceptions:not-modelled-v1') return 'Carry across periods is not modelled in this version';
-    if (token.startsWith('ticket-advances-bonus:')) return ticketEvidenceSentence(ruleset) ?? 'Tickets advance bonus progress';
-    if (token === 'daily-assumes-paid-sq') return 'Daily pulls include an assumed amount of Paid SQ (split not entered)';
-    if (token === 'custom-guarantee-opt-in:hypothetical') return 'Hypothetical guarantee applied at your request';
-    if (token.startsWith('budget:manualPulls:')) return 'Pull count entered manually';
-    if (token.startsWith('carried-exception-asserted:')) return 'Carried-exception continuation asserted by the shared link (not verified)';
+    if (token === 'guarantee:specific') return `Guarantee counted: copy by pull ${ruleset.pity.threshold}`;
+    if (token === 'guarantee:none') return 'Guarantee counted: none';
+    if (token === 'spend:ticketsFirst') return 'Tickets are used first';
+    if (token === 'bundle-pricing:canonical') return 'We count tickets and daily pulls first, then normal pulls';
+    if (token.startsWith('pityDone-canonicalised')) return 'Pulls done was set to 0. It is not used here.';
+    if (token.startsWith('guaranteeUsed-canonicalised')) return 'An old flag was cleared. It only matters on old banners.';
+    if (token === 'continuity-exceptions:not-modelled-v1') return 'Carry-over between banners is not counted';
+    if (token.startsWith('ticket-advances-bonus:')) return ticketEvidenceSentence(ruleset) ?? 'Tickets count toward the free pull';
+    if (token === 'daily-assumes-paid-sq') return 'Daily pulls may need Paid SQ you have not entered';
+    if (token === 'custom-guarantee-opt-in:hypothetical') return 'You asked for a pretend guarantee';
+    if (token.startsWith('budget:manualPulls:')) return 'You typed your pull count';
+    if (token.startsWith('carried-exception-asserted:')) return 'This link claims a carry-over. It is not checked.';
     return token;
   });
 }
@@ -145,7 +143,7 @@ export function buildShareText(result: {
     `Ruleset: ${result.ruleset.id} (verified as of ${result.ruleset.verifiedAsOf}).`,
     '',
   ];
-  const labels: Record<number, string> = { 0.5: 'Median - 50%', 0.75: '75%', 0.9: '90% ★ planning point, where many players aim', 0.95: '95%', 0.99: '99%' };
+  const labels: Record<number, string> = { 0.5: '50% (half the time)', 0.75: '75%', 0.9: '90% (most people aim here)', 0.95: '95%', 0.99: '99%' };
   for (const item of result.inverseByQuantile) {
     const pulls = item.pulls === null ? '-' : fmtInt(item.pulls);
     const sq = item.breakdown === null ? '-' : `${fmtInt(item.breakdown.sqSpent)} SQ`;
@@ -153,15 +151,15 @@ export function buildShareText(result: {
   }
   if (result.expectedPulls !== null) {
     const expSq = result.expectedBreakdown ? ` - ${fmtInt(result.expectedBreakdown.sqSpent)} SQ` : '';
-    lines.push(`Expected average: ${fmtInt(result.expectedPulls)} pulls${expSq} (long-run average, not a typical banner).`);
+    lines.push(`Average: ${fmtInt(result.expectedPulls)} pulls${expSq} (average over many games, not a typical banner).`);
   }
   const gSq = result.guaranteeBreakdown ? ` (${fmtInt(result.guaranteeBreakdown.sqSpent)} SQ)` : '';
   if (result.structural.certainAt !== null) {
-    lines.push(`Guarantee: by ${fmtInt(result.structural.certainAt)} pulls${gSq} (${result.structural.guaranteeBasis === 'rate-one' ? 'rate certainty' : 'hard pity'}).`);
+    lines.push(`Guaranteed copy: by ${fmtInt(result.structural.certainAt)} pulls${gSq}.`);
   } else if (result.structural.firstCopyPityGuaranteedAt !== null) {
-    lines.push(`First copy guaranteed by pity at ${fmtInt(result.structural.firstCopyPityGuaranteedAt)} pulls${gSq}; later copies have no finite guarantee.`);
+    lines.push(`First copy guaranteed at ${fmtInt(result.structural.firstCopyPityGuaranteedAt)} pulls${gSq}. Later copies have no end guarantee.`);
   } else {
-    lines.push('Guarantee: no finite guarantee in this mode.');
+    lines.push('Guaranteed copy: none here.');
   }
   if (result.scenario.rate.source === 'custom') {
     lines.push('', customModeWarning(result.scenario.customGuaranteeOptIn === true));
@@ -171,7 +169,7 @@ export function buildShareText(result: {
   lines.push(
     '',
     'ANIMUSPHERE is an unofficial FGO summon odds calculator (fan tool).',
-    'Rates and guarantee rules are paraphrased summaries. Verify them in your in-game Summon Details, which differ by server, banner, and date.',
+    'Rates here are summaries. Check Summon Details in game, as they differ by server, banner, and date.',
   );
   return lines.join('\n');
 }
@@ -179,5 +177,5 @@ export function buildShareText(result: {
 /** §3 ticket-evidence appendage (only when evidence is not official). */
 export function ticketEvidenceSentence(ruleset: Ruleset): string | null {
   if (ruleset.cost.ticketAdvancesBonusEvidence === 'official') return null;
-  return `Assumes tickets also advance the bonus (${ruleset.cost.ticketAdvancesBonusEvidence}). Official sources do not state this.`;
+  return `We assume tickets count toward the free pull (${ruleset.cost.ticketAdvancesBonusEvidence}). Official sources do not say this.`;
 }

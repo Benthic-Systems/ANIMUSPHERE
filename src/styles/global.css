@@ -347,6 +347,54 @@ fieldset.fieldset:disabled { opacity: 0.55; }
   padding: 1rem;
 }
 
+/* "?" help buttons: jargon and details hide in the popover (hover/focus/tap). */
+.help-tip {
+  position: relative;
+  display: inline-flex;
+  margin-left: 0.35rem;
+  vertical-align: middle;
+}
+.help-tip-btn {
+  min-width: 36px;
+  min-height: 36px;
+  border-radius: 999px;
+  border: 1px solid var(--gold);
+  background: var(--bg);
+  color: var(--gold);
+  font: inherit;
+  font-size: 1rem;
+  font-weight: 800;
+  cursor: pointer;
+}
+.help-tip-pop {
+  position: absolute;
+  left: 0;
+  top: calc(100% + 6px);
+  z-index: 20;
+  width: min(270px, 78vw);
+  display: none;
+  background: var(--surface);
+  color: var(--ink);
+  border: 1px solid var(--gold);
+  border-radius: 10px;
+  padding: 0.6rem 0.75rem;
+  font-size: 0.95rem;
+  font-weight: 400;
+  line-height: 1.4;
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.45);
+}
+.help-tip:hover .help-tip-pop,
+.help-tip:focus-within .help-tip-pop {
+  display: block;
+}
+.field-label-row, .panel-title-row {
+  display: flex;
+  align-items: center;
+  gap: 0.25rem;
+}
+.panel-title-row { margin-bottom: 0.75rem; }
+.panel-title-row .panel-title { margin: 0; }
+
 .visually-hidden {
   position: absolute;
   width: 1px;
