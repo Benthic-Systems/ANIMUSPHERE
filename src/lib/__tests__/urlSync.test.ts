@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { decodeScenarios, encodeScenarios } from '../codec';
 import { RULESET_NA_2026_07_04 } from '../rulesets';
-import { queriesEqual, replacementQuery, urlWithScenarios } from '../urlSync';
+import { guardedReplacementQuery, queriesEqual, replacementQuery, urlWithScenarios } from '../urlSync';
 import { validateScenario } from '../validate';
 import { makeScenario } from './fixtures';
 
@@ -69,10 +69,54 @@ describe('URL sync decisions', () => {
     const next = replacementQuery('', [makeScenario(), makeScenario({ label: 'second' })]);
     expect(next).toContain('n=2');
     expect(next).toContain('1.label=second');
+    expect(decodeScenarios(next!).scenarios).toHaveLength(2);
   });
 
   it('refuses to mint links beyond the scenario cap', () => {
     const many = Array.from({ length: 9 }, (_, i) => makeScenario({ label: `s${i}` }));
     expect(() => replacementQuery('', many)).toThrow();
+    expect(() => urlWithScenarios('https://example.test/', many)).toThrow();
+  });
+});
+
+describe('guardedReplacementQuery (protected imports)', () => {
+  const a = makeScenario();
+  const edited = makeScenario({ wallet: { sq: 100, tickets: 0, plannedDailyPulls: 0 } });
+  const protectedQuery = `?${encodeScenarios([a])}`;
+  const protectedEncoding = encodeScenarios([a]);
+
+  it('untouched protected link is never rewritten', () => {
+    expect(guardedReplacementQuery(protectedQuery, [a], protectedQuery, protectedEncoding)).toBeNull();
+  });
+
+  it('null protected encoding never locks sync forever', () => {
+    // No untouched snapshot exists (plan was invalid when protection began):
+    // a valid scenario now showing is a genuine edit and must write.
+    const next = guardedReplacementQuery(protectedQuery, [edited], protectedQuery, null);
+    expect(next).toContain('0.sq=100');
+  });
+
+  it('1-ulp custom-rate drift does not fake a genuine edit', () => {
+    const linked = makeScenario({ rate: { source: 'custom', valuePerPull: 0.007 }, guaranteeMode: 'none' });
+    const rebuilt = makeScenario({ rate: { source: 'custom', valuePerPull: 0.7 / 100 }, guaranteeMode: 'none' });
+    expect(rebuilt.rate.valuePerPull).not.toBe(linked.rate.valuePerPull); // the drift is real
+    const pq = `?${encodeScenarios([linked])}`;
+    expect(guardedReplacementQuery(pq, [rebuilt], pq, encodeScenarios([linked]))).toBeNull();
+  });
+
+  it('first genuine edit ends protection and writes canonically', () => {
+    const next = guardedReplacementQuery(protectedQuery, [edited], protectedQuery, protectedEncoding);
+    expect(next).toContain('0.sq=100');
+  });
+
+  it('a different address-bar query is not protected', () => {
+    const next = guardedReplacementQuery('?v=2&n=1', [a], protectedQuery, protectedEncoding);
+    expect(next).not.toBeNull();
+    expect(next!.startsWith('v=1&')).toBe(true);
+  });
+
+  it('no protection behaves exactly like replacementQuery', () => {
+    expect(guardedReplacementQuery('', [a], null, null)).toBe(replacementQuery('', [a]));
+    expect(guardedReplacementQuery(protectedQuery, [a], null, null)).toBeNull();
   });
 });

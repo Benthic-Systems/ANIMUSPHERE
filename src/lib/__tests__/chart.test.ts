@@ -76,8 +76,10 @@ describe('structural tails', () => {
     expect(model.series[0].certainAt).toBeNull();
     // Display domain stops shortly past the 99% point (574 pulls), not at
     // float saturation thousands of pulls later.
-    expect(model.xMax).toBeGreaterThanOrEqual(574);
-    expect(model.xMax).toBeLessThan(1000);
+    expect(model.xMax).toBe(632); // ceil(1.1 * 574)
+    const capY = model.series[0].points[model.series[0].points.length - 1].y;
+    expect(capY).toBeGreaterThan(0.99);
+    expect(capY).toBeLessThan(1);
     const last = model.series[0].points[model.series[0].points.length - 1];
     expect(last.y).toBeLessThan(1);
     expect(model.annotations.some((a) => a.includes('never reaches it'))).toBe(true);
@@ -105,10 +107,11 @@ describe('structural tails', () => {
     const model = buildChartModel([
       {
         label: 'x',
-        cdfSeries: [0, 0.5, 1],
+        cdfSeries: [0, NaN, Infinity],
         quantiles: [
           { q: 0.5, pulls: Infinity },
           { q: 0.99, pulls: NaN },
+          { q: NaN, pulls: 1 },
         ],
         expectedPulls: Infinity,
         certainAt: Infinity,
@@ -121,6 +124,23 @@ describe('structural tails', () => {
     expect(model.annotations.join(' ')).not.toContain('NaN');
     expect(model.annotations.join(' ')).not.toContain('∞');
     expect(renderChartSvg(model)).not.toContain('NaN');
+  });
+
+  it('asymptote cap never pushes the first-copy marker off-canvas', () => {
+    const s = makeScenario({
+      rulesetId: 'toy-once-per-lineup',
+      rate: { source: 'custom', valuePerPull: 0.99 },
+      guaranteeMode: 'specific',
+      customGuaranteeOptIn: true,
+      target: { kind: 'ssr-servant', currentNP: 0, targetNP: 2 },
+    });
+    const model = buildChartModel([inputFor(s, ONCE_RULESET)]);
+    expect(model.series[0].tail).toBe('asymptote');
+    expect(model.xMax).toBeGreaterThanOrEqual(330);
+    for (const m of model.series[0].markers) expect(m.pulls).toBeLessThanOrEqual(model.xMax);
+    const last = model.series[0].points[model.series[0].points.length - 1];
+    expect(last.x).toBe(model.xMax);
+    expect(last.y).toBeLessThan(1);
   });
 
   it('first copy only guaranteed (once-per-lineup, NP2): marker plus asymptote tail', () => {
@@ -177,6 +197,7 @@ describe('hostile labels', () => {
     expect(escapeXmlAttr('a & <b> "q"')).toBe('a &amp; &lt;b&gt; &quot;q&quot;');
     expect(escapeXmlAttr("it's")).toBe('it&apos;s');
     expect(escapeXmlText('a\u0001b')).toBe('ab'); // invalid XML controls stripped
+    expect(escapeXmlAttr('a\nb')).toBe('a&#10;b');
   });
 
   it('a script-breakout label cannot escape into the SVG', () => {
@@ -199,5 +220,14 @@ describe('hostile labels', () => {
     const svg = renderChartSvg(model);
     expect(svg).toContain('data-series-index="1"');
     expect(svg).toContain('chart-line-alt');
+  });
+
+  it('series line classes cycle instead of running out', () => {
+    const inputs = ['A', 'B', 'C', 'D'].map((label) => inputFor(makeScenario({ label })));
+    const svg = renderChartSvg(buildChartModel(inputs));
+    expect(svg).toContain('chart-line-alt1');
+    expect(svg).toContain('chart-line-alt2');
+    expect(svg).not.toContain('chart-line-alt3');
+    expect(svg).not.toContain('chart-line-alt4');
   });
 });

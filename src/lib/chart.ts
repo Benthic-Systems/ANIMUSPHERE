@@ -64,19 +64,28 @@ const MAX_POINTS = 400;
 const fmt = (n: number): string => (Number.isFinite(n) ? Math.round(n).toLocaleString('en-US') : '0');
 const clamp01 = (v: number): number => (Number.isFinite(v) ? Math.min(1, Math.max(0, v)) : 0);
 const finitePulls = (v: number | null | undefined): number | null =>
-  typeof v === 'number' && Number.isFinite(v) ? Math.round(v) : null;
+  typeof v === 'number' && Number.isFinite(v) ? Math.max(0, Math.round(v)) : null;
 
 /** Builder contract (plan §7): only finite, clamped numbers reach output. */
 function sanitizeInput(input: ChartSeriesInput): ChartSeriesInput {
   return {
     ...input,
-    quantiles: input.quantiles.map((t) => ({ q: t.q, pulls: finitePulls(t.pulls) })),
+    label:
+      typeof input.label === 'string'
+        ? input.label.replace(/[\u0000-\u0008\u000B\u000C\u000E-\u001F\u007F-\u009F]/g, '')
+        : '',
+    additionalCopies: finitePulls(input.additionalCopies) ?? 0,
+    quantiles: input.quantiles.map((t) => ({
+      q: typeof t.q === 'number' && Number.isFinite(t.q) ? t.q : NaN,
+      pulls: finitePulls(t.pulls),
+    })),
     expectedPulls: finitePulls(input.expectedPulls),
     certainAt: finitePulls(input.certainAt),
     firstCopyPityGuaranteedAt: finitePulls(input.firstCopyPityGuaranteedAt),
   };
 }
-const quantileLabel = (q: number): string => QUANTILE_LABELS[q] ?? `${Math.round(q * 100)}%`;
+const quantileLabel = (q: number): string =>
+  Number.isFinite(q) ? (QUANTILE_LABELS[q] ?? `${Math.round(q * 100)}%`) : '?%';
 
 export function escapeXmlText(v: string): string {
   // Strip C0/C1 controls other than tab/newline/return (invalid in XML), then
@@ -170,7 +179,10 @@ function buildSeries(input: ChartSeriesInput): ChartSeriesModel {
   if (tail === 'asymptote') {
     const q99 = input.quantiles.find((t) => t.q === 0.99)?.pulls ?? null;
     const anchor = Math.max(q99 ?? 0, ...markers.map((m) => m.pulls), 0);
-    xMax = anchor > 0 ? Math.min(seriesEnd, Math.max(anchor, Math.ceil(anchor * 1.1))) : seriesEnd;
+    const capped = anchor > 0 ? Math.min(seriesEnd, Math.max(anchor, Math.ceil(anchor * 1.1))) : seriesEnd;
+    // Never let the cap push an included marker off-canvas (for example a
+    // first-copy guarantee past a float-saturated series end).
+    xMax = Math.max(capped, ...markers.map((m) => m.pulls), 0);
     if (k > 0) {
       markers.push({ kind: 'asymptote', pulls: xMax, cdf: cdfAtPulls(xMax), shortLabel: 'Never quite 100%' });
     }
@@ -202,7 +214,7 @@ function buildSeries(input: ChartSeriesInput): ChartSeriesModel {
   if (limit + 1 <= MAX_POINTS) {
     for (let i = 0; i <= limit; i++) keep.add(i);
   } else {
-    const budget = Math.max(1, MAX_POINTS - mandatory.size);
+    const budget = Math.max(1, MAX_POINTS - mandatory.size - (tail === 'never' && xMax > limit ? 1 : 0));
     const stride = Math.ceil((limit + 1) / budget);
     for (let i = 0; i <= limit; i += stride) keep.add(i);
   }
@@ -212,6 +224,12 @@ function buildSeries(input: ChartSeriesInput): ChartSeriesModel {
     .map((x) => ({ x, y: clampY(series[x] ?? 0, x) }));
   if (tail === 'never' && (points.length === 0 || points[points.length - 1].x !== xMax)) {
     points.push({ x: xMax, y: 0 });
+  }
+  // Domain extended past the series end only to keep a marker on-canvas:
+  // beyond float saturation the true CDF is indistinguishable from the
+  // plot ceiling, so extend flat at the clamp (still never a filled 100%).
+  if (tail === 'asymptote' && xMax > limit && (points.length === 0 || points[points.length - 1].x !== xMax)) {
+    points.push({ x: xMax, y: PLOT_MAX_CDF });
   }
 
   return { label, points, markers, certainAt, tail, xMax };
@@ -315,8 +333,9 @@ export function renderChartSvg(model: ChartModel): string {
     parts.push(
       `<g class="chart-series" data-series-index="${i}" data-label="${escapeXmlAttr(s.label)}">`,
       `<title>${escapeXmlText(s.label)}: chance as pulls grow</title>`,
-      `<path class="chart-line${i > 0 ? ` chart-line-alt${i}` : ''}" d="${d}"/>`,
+      `<path class="chart-line${i > 0 ? ` chart-line-alt${((i - 1) % 2) + 1}` : ''}" d="${d}"/>`,
     );
+    const placed: { x: number; y: number }[] = [];
     for (const m of s.markers) {
       const cx = sx(m.pulls);
       const cy = sy(m.cdf);
@@ -326,7 +345,11 @@ export function renderChartSvg(model: ChartModel): string {
       );
       const anchor = cx > W - RIGHT - 130 ? 'end' : cx < LEFT + 80 ? 'start' : 'middle';
       const tx = anchor === 'end' ? cx - 12 : anchor === 'start' ? cx + 12 : cx;
-      const ty = cy < TOP + 34 ? cy + 30 : cy - 14;
+      let ty = cy < TOP + 34 ? cy + 30 : cy - 14;
+      // Stack labels that land on the same spot (coincident markers) apart.
+      let guard = 0;
+      while (placed.some((p) => Math.abs(p.x - tx) < 90 && Math.abs(p.y - ty) < 30) && guard++ < 6) ty += 30;
+      placed.push({ x: tx, y: ty });
       parts.push(
         `<text class="chart-marker-label" x="${c(tx)}" y="${c(ty)}" text-anchor="${anchor}">${escapeXmlText(m.shortLabel)}</text>`,
       );

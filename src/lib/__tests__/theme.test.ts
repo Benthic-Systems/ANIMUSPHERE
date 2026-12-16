@@ -71,4 +71,10 @@ describe('markup copy guardrails', () => {
       expect(text, rel).not.toContain('—');
     }
   });
+
+  it('table confidence labels come from the shared QUANTILE_LABELS, not a local copy', () => {
+    const calc = readFileSync(new URL('../../components/Calculator.svelte', import.meta.url), 'utf8');
+    expect(calc).toContain('QUANTILE_LABELS');
+    expect(calc).not.toContain('(most people aim here)');
+  });
 });

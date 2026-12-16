@@ -19,7 +19,7 @@
   import { evaluate, structuralCertainty, WorkBudgetError, type EvaluateResult } from '../lib/engine';
   import { resetToNewScope } from '../lib/resolver';
   import { buildChartModel, renderChartSvg } from '../lib/chart';
-  import { queriesEqual, replacementQuery, urlWithScenarios } from '../lib/urlSync';
+  import { guardedReplacementQuery, queriesEqual, replacementQuery, urlWithScenarios } from '../lib/urlSync';
   import type { Scenario } from '../lib/types';
   import Panel from './Panel.svelte';
   import Field from './Field.svelte';
@@ -76,6 +76,10 @@
   // True when the on-screen plan came from a shared link (even a canonical
   // one with no notices), so the banner always offers Keep / Start fresh.
   let importedFromLink = $state(false);
+  // True only when the banner belongs to a successfully imported carried
+  // plan; failed imports keep the old plan on screen but must not inherit
+  // its carried-exception wording.
+  let bannerIsCarried = $state(false);
   let copied = $state(false);
   let linkCopied = $state(false);
   let liveText = $state('');
@@ -139,12 +143,16 @@
     if (n === 'scenario-count-exceeds-cap') return 'This link has too many scenarios to load safely.';
     if (n === 'codec-version-defaulted' || n === 'scenario-count-defaulted') return 'This link is missing some standard settings.';
     if (n.startsWith('carried-exception-asserted:')) return 'This link claims a carry-over from an earlier banner period. It has not been verified.';
+    if (n.startsWith('pityDone-canonicalised') || n.startsWith('pity-done-canonicalised')) return 'Pulls done was set to 0. It is not used here.';
+    if (n.startsWith('guaranteeUsed-canonicalised')) return 'An old flag was cleared. It only matters on old banners.';
+    if (n.startsWith('customGuaranteeOptIn-canonicalised')) return 'An extra guarantee setting was removed.';
+    if (n.includes('canonicalised')) return 'Some link settings were tidied up.';
     return n;
   };
 
   const retainedInt = (raw: string): number | undefined => {
     const v = parseIntStrict(raw);
-    return Number.isFinite(v) ? v : undefined;
+    return Number.isSafeInteger(v) ? v : undefined;
   };
 
   function buildScenarioInput(): Scenario {
@@ -291,6 +299,15 @@
   });
   const chartSvg = $derived(chartModel ? renderChartSvg(chartModel) : '');
 
+  /** Guarded write decision that can never throw into the effect/copy path. */
+  function safeGuardedQuery(scenarios: Scenario[]): string | null {
+    try {
+      return guardedReplacementQuery(window.location.search, scenarios, protectedQuery, protectedEncoding);
+    } catch {
+      return null;
+    }
+  }
+
   // Share-link write-back (Phase 2): the single replaceState writer. Only a
   // validated scenario is ever encoded, so half-typed values keep the last
   // good URL. Equality short-circuit lives in urlSync; popstate below is
@@ -302,12 +319,9 @@
     const all = [scenario, ...preservedExtras];
     // Protected import: leave the incoming URL untouched while the on-screen
     // plan is still the untouched one (first genuine edit ends protection).
-    if (protectedQuery !== null && queriesEqual(window.location.search, protectedQuery)) {
-      if (protectedEncoding === null || queriesEqual(encodeScenarios(all), protectedEncoding)) return;
-    }
-    if (replacementQuery(window.location.search, all) === null) return;
+    if (safeGuardedQuery(all) === null) return;
     const handle = setTimeout(() => {
-      const next = replacementQuery(window.location.search, [scenario, ...preservedExtras]);
+      const next = safeGuardedQuery([scenario, ...preservedExtras]);
       if (next !== null) {
         history.replaceState(null, '', `${window.location.pathname}?${next}${window.location.hash}`);
         lastSeenSearch = window.location.search;
@@ -525,15 +539,17 @@
   async function copyLink() {
     const scenario = computed.validation.scenario;
     if (!scenario) return;
-    // Flush the current settings into the address bar first, so the copied
-    // link always matches what is on screen even inside the debounce window.
+    // Build the copied link straight from the validated on-screen plan, so
+    // it is correct even inside the debounce window and copying never
+    // rewrites a protected incoming link in the address bar.
     const all = [scenario, ...preservedExtras];
-    const next = replacementQuery(window.location.search, all);
-    if (next !== null) {
-      history.replaceState(null, '', `${window.location.pathname}?${next}${window.location.hash}`);
-      lastSeenSearch = window.location.search;
+    let linkUrl: string;
+    try {
+      linkUrl = urlWithScenarios(window.location.href, all);
+    } catch {
+      return;
     }
-    if (await copyText(urlWithScenarios(window.location.href, all))) {
+    if (await copyText(linkUrl)) {
       linkCopied = true;
       setTimeout(() => {
         linkCopied = false;
@@ -544,7 +560,7 @@
   function hydrate(s: Scenario) {
     regionId = s.rulesetId;
     rateMode = s.rate.source === 'custom' ? 'custom' : 'preset';
-    if (rateMode === 'custom') customRateStr = String(s.rate.valuePerPull * 100);
+    if (rateMode === 'custom') customRateStr = String(parseFloat((s.rate.valuePerPull * 100).toPrecision(12)));
     hypothetical = s.customGuaranteeOptIn === true;
     // Preserve an imported guaranteeMode that UI derivation would otherwise flip
     // (e.g. preset + none from a shared link) until the user edits rate controls.
@@ -592,6 +608,9 @@
     lastSeenSearch = window.location.search;
     if (window.location.search.length === 0) {
       importedFromLink = false;
+      bannerIsCarried = false;
+      importNotices = [];
+      importBannerDismissed = true;
       preservedExtras = [];
       protectedQuery = null;
       protectedEncoding = null;
@@ -601,7 +620,8 @@
     const { scenarios, notices } = decodeScenarios(window.location.search);
     importNotices = [...notices];
     importBannerDismissed = false;
-    importedFromLink = scenarios.length > 0;
+    importedFromLink = true; // any non-empty query counts as an opened link (incl. n=0)
+    bannerIsCarried = false;
     preservedExtras = [];
     if (scenarios.length === 0) {
       // Unhydratable link (unknown version/count): show the notices, keep the
@@ -629,6 +649,7 @@
       return false;
     }
     hydrate(v.scenario);
+    bannerIsCarried = v.scenario.scope.transition === 'carried-exception';
     importNotices.push(...v.notices);
     // Preserve further plans from a multi-plan link so write-back never
     // truncates it; extras that cannot be represented protect the URL.
@@ -642,10 +663,12 @@
       else extrasFailed = true;
     }
     if (extrasFailed) {
-      preservedExtras = [];
+      // Keep the representable extras; only the unshowable ones are dropped,
+      // and only once the user genuinely edits (protection until then).
+      preservedExtras = extrasOk;
       importNotices.push('This link has extra plans this version cannot show yet.');
       protectedQuery = window.location.search;
-      protectedEncoding = encodeScenarios([v.scenario]);
+      protectedEncoding = encodeScenarios([v.scenario, ...extrasOk]);
     } else {
       preservedExtras = extrasOk;
       protectedQuery = null;
@@ -684,6 +707,7 @@
     }
     hydrate(r.scenario);
     guaranteeOverride = r.scenario.guaranteeMode === 'specific' || r.scenario.guaranteeMode === 'none' ? r.scenario.guaranteeMode : null;
+    bannerIsCarried = false;
     importNotices = [];
     importBannerDismissed = true;
   }
@@ -722,6 +746,7 @@
     importNotices = [];
     importBannerDismissed = true;
     importedFromLink = false;
+    bannerIsCarried = false;
     preservedExtras = [];
     protectedQuery = null;
     protectedEncoding = null;
@@ -750,6 +775,7 @@
   </section>
 
   {#if !importBannerDismissed && (importNotices.length > 0 || importedFromLink)}
+    <!-- bannerIsCarried is set only by a successful carried import -->
     <div class="import-banner" role="status">
       <p><strong>You opened a shared plan.</strong></p>
       {#each [...new Set(importNotices.map(noticeText))] as line (line)}
@@ -758,7 +784,7 @@
       {#if importedFromLink && importNotices.length === 0}
         <p>These settings came from the link.</p>
       {/if}
-      {#if transitionState === 'carried-exception'}
+      {#if bannerIsCarried}
         <p>
           This link claims a carry-over from an earlier banner ({exceptionIdState}). We cannot check it from the link.
           The counts are used as entered.
@@ -951,7 +977,7 @@
       </fieldset>
       {#if budgetMode === 'manualPulls'}
         <Field label="Pulls you can spend" id="manual-pulls" error={fieldError('manualPulls-invalid')}>
-          <input id="manual-pulls" type="text" inputmode="numeric" bind:value={manualPullsStr} aria-describedby={descFor('manual-pulls', true, !!fieldError('manualPulls-invalid'))} aria-invalid={!!fieldError('manualPulls-invalid')} />
+          <input id="manual-pulls" type="text" inputmode="numeric" bind:value={manualPullsStr} aria-describedby={descFor('manual-pulls', false, !!fieldError('manualPulls-invalid'))} aria-invalid={!!fieldError('manualPulls-invalid')} />
         </Field>
       {/if}
           </section>
