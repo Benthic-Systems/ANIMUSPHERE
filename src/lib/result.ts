@@ -1,4 +1,4 @@
-import { additionalCopiesOf, evaluate, type StructuralCertainty } from './engine';
+import { additionalCopiesOf, evaluate, type EvaluateResult, type StructuralCertainty } from './engine';
 import { solveForward, solveInverse, type SpendBreakdown } from './solvers';
 import type { Ruleset, Scenario } from './types';
 
@@ -26,9 +26,9 @@ const QUANTILES = [0.5, 0.75, 0.9, 0.95, 0.99];
 export function buildResult(
   scenario: Scenario,
   ruleset: Ruleset,
-  opts?: { validationNotices?: readonly string[] },
+  opts?: { validationNotices?: readonly string[]; evaluated?: EvaluateResult },
 ): AssembledResult {
-  const evaluated = evaluate(scenario, ruleset);
+  const evaluated = opts?.evaluated ?? evaluate(scenario, ruleset);
   const manual = scenario.budget.source === 'manualPulls';
   const forward = manual ? null : solveForward(scenario.wallet, ruleset, scenario.counters.bonusProgress);
   const inverseByQuantile = QUANTILES.map((q) => {
@@ -48,9 +48,12 @@ export function buildResult(
     `verified-as-of:${ruleset.verifiedAsOf}`,
     `rate:${scenario.rate.source}:${scenario.rate.valuePerPull}`,
     `guarantee:${scenario.guaranteeMode}`,
-    'spend:ticketsFirst',
     'continuity-exceptions:not-modelled-v1',
   ];
+  if (!manual) {
+    assumptionsApplied.push('spend:ticketsFirst');
+    assumptionsApplied.push('bundle-pricing:canonical');
+  }
   if (scenario.customGuaranteeOptIn === true) assumptionsApplied.push('custom-guarantee-opt-in:hypothetical');
   const ticketBearing = [forward, ...inverseByQuantile.map((x) => x.breakdown)].some(
     (b) => b !== null && b.ticketsUsed > 0,
@@ -62,7 +65,13 @@ export function buildResult(
   if (dailyAssumed) assumptionsApplied.push('daily-assumes-paid-sq');
   if (manual) assumptionsApplied.push(`budget:manualPulls:${scenario.budget.source === 'manualPulls' ? scenario.budget.manualPulls : 0}`);
   for (const n of opts?.validationNotices ?? []) {
-    if (n.startsWith('carried-exception-asserted:')) assumptionsApplied.push(n);
+    if (
+      n.startsWith('carried-exception-asserted:') ||
+      n.startsWith('pityDone-canonicalised') ||
+      n.startsWith('guaranteeUsed-canonicalised')
+    ) {
+      assumptionsApplied.push(n);
+    }
   }
 
   const expectedBreakdown =

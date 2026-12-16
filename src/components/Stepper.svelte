@@ -1,6 +1,7 @@
 <script lang="ts">
   let {
     label,
+    id,
     value,
     min,
     max,
@@ -8,6 +9,7 @@
     disabled = false,
   }: {
     label: string;
+    id: string;
     value: number;
     min: number;
     max: number;
@@ -17,8 +19,8 @@
 </script>
 
 <div class="field stepper-field">
-  <span class="stepper-label" id={`${label}-label`}>{label}</span>
-  <div class="stepper" role="group" aria-labelledby={`${label}-label`}>
+  <span class="stepper-label" id={`${id}-label`}>{label}</span>
+  <div class="stepper" role="group" aria-labelledby={`${id}-label`}>
     <button
       type="button"
       class="stepper-btn"

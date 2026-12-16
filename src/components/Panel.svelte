@@ -4,6 +4,6 @@
 </script>
 
 <section class="panel">
-  {#if title}<h3 class="panel-title">{title}</h3>{/if}
+  {#if title}<h2 class="panel-title">{title}</h2>{/if}
   {@render children()}
 </section>

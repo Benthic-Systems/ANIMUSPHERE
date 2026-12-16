@@ -18,9 +18,11 @@ Phase 1 core launch (plan v7 §9): the calculator UI is live in the Svelte islan
 percentile table, server/rate, target copies, pity counter + bonus, wallet/manual-pulls
 inputs, forward strip, assumptions layering, and copy-as-text sharing — all on the Phase 0
 frozen contracts (schema, rulesets, engine, solvers, codec, resolver) with tests.
-Remaining Phase 1 follow-up: an automated 320px visual-regression harness (manual 320px
-verification done; see `docs/contracts.md` deferred gates). Share URLs (Phase 2),
-comparison (Phase 3), and SR targets (verification-gated, Phase 4) are not in yet.
+Remaining Phase 1 follow-ups: an automated 320px visual-regression harness (manual 320px
+verification done, evidence in `evidence/ui/`; see `docs/contracts.md` deferred gates) and
+component tests (URL hydrate/clipboard/debounce). Opening a share link already loads it
+(read-only); writing share URLs back to the address bar is Phase 2, comparison Phase 3,
+and SR targets are verification-gated (Phase 4).
 No license has been chosen yet (`package.json` is `UNLICENSED` + private) — maintainer
 decision pending. See `docs/ANIMUSPHERE-plan-v7.md` and `docs/contracts.md`.
 
@@ -56,11 +58,14 @@ any ruleset data.
 ## File map
 
 - `src/lib/` — pure core: `types`, `rulesets`, `validate`, `engine`, `solvers`,
-  `codec`, `resolver`, `seedValidation`. No framework/DOM imports.
+  `codec`, `resolver`, `seedValidation`, `result`, `copy`. No framework/DOM imports.
 - `src/pages/index.astro` — static shell (skeleton + `<noscript>` outside the island).
-- `src/components/Calculator.svelte` — Svelte island, self-initializes from the URL.
-- `src/styles/global.css` — theme tokens (contrast-tested).
-- `docs/contracts.md`, `docs/competitors.md`, `docs/adr/` — contracts and evidence.
+- `src/components/` — Svelte island (`Calculator.svelte` + registry components:
+  Panel, Field, Stepper, RadioCard, SegmentedControl, DataTable, HeadlineStrip,
+  Disclosure, AssumptionList, Badge, FooterNote); self-initializes from the URL.
+- `src/styles/global.css` — theme tokens + component styles (contrast-tested).
+- `docs/contracts.md`, `docs/competitors.md`, `docs/fonts.md`, `docs/adr/` — contracts,
+  evidence, font licences, and decision records.
 
 ## Extension checklists
 
@@ -78,6 +83,7 @@ signed in to GitHub. Your browser also sends the requested URL — including any
 parameters — to GitHub to load the page, so do not put private information in a label:
 anyone with a shared link can see those parameters, and the URL may remain in your browser
 history. GitHub’s general privacy statement describes additional technical/website-usage
-data it may process for its services generally, but its Pages documentation does not
-specify every field retained in Pages request logs. The maintainer does not operate
-GitHub’s hosting infrastructure or receive its logs.
+data it may process for its services generally (such as request dates/times, pages viewed,
+and device information) and cookies, but its Pages documentation does not specify every
+field retained in Pages request logs. I do not operate GitHub’s hosting infrastructure or
+receive its logs. (Short form of the canonical footer text in `src/pages/index.astro`.)

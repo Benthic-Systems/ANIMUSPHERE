@@ -12,9 +12,10 @@
 <div class="field">
   <label for={id}>{label}</label>
   {@render children()}
-  {#if error}
-    <p class="field-error" id={`${id}-error`} role="alert">{error}</p>
-  {:else if hint}
+  {#if hint}
     <p class="field-hint" id={`${id}-hint`}>{hint}</p>
+  {/if}
+  {#if error}
+    <p class="field-error" id={`${id}-error`}>{error}</p>
   {/if}
 </div>

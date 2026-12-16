@@ -45,7 +45,7 @@ export function formatPercent(cdf: number, certainAt: number | null, atPulls: nu
   if (certainAt !== null && atPulls >= certainAt) return '100%';
   const pct = cdf * 100;
   if (pct >= 99.995) return '>99.99%';
-  if (pct >= 99.95) return '>99.9%';
+  if (pct >= 99.5) return '>99.9%'; // integer rounding would print a false 100%
   return `${Math.round(pct)}%`;
 }
 
@@ -101,8 +101,11 @@ export function assumptionLines(
       return `Rate: custom ${Number.isFinite(pct) ? pct : token.slice('rate:custom:'.length)}% per pull`;
     }
     if (token === 'guarantee:specific') return `Guarantee: ${ruleset.pity.threshold}-summon target pity modelled`;
-    if (token === 'guarantee:none') return 'Guarantee: no hard pity modelled for this target';
+    if (token === 'guarantee:none') return 'Guarantee: none modelled here';
     if (token === 'spend:ticketsFirst') return 'Tickets are spent first';
+    if (token === 'bundle-pricing:canonical') return 'SQ cost assumes tickets and daily pulls first, then summons at the standard SQ price';
+    if (token.startsWith('pityDone-canonicalised')) return 'Pulls done is not used without a guarantee here, so it was set to 0';
+    if (token.startsWith('guaranteeUsed-canonicalised')) return 'Guarantee-used flag was cleared: it only applies to once-per-banner rules';
     if (token === 'continuity-exceptions:not-modelled-v1') return 'Carry across periods is not modelled in this version';
     if (token.startsWith('ticket-advances-bonus:')) return ticketEvidenceSentence(ruleset) ?? 'Tickets advance bonus progress';
     if (token === 'daily-assumes-paid-sq') return 'Daily pulls include an assumed amount of Paid SQ (split not entered)';
@@ -125,28 +128,43 @@ export function buildShareText(result: {
   inverseByQuantile: { q: number; pulls: number | null; breakdown: { sqSpent: number; countedObtained: number } | null }[];
   structural: { certainAt: number | null; guaranteeBasis: string | null; firstCopyPityGuaranteedAt: number | null };
   assumptionsApplied: string[];
-  scenario: { target: { currentNP: number; targetNP: number }; counters: { pityDone: number; bonusProgress: number } };
+  expectedBreakdown?: { sqSpent: number } | null;
+  guaranteeBreakdown?: { sqSpent: number } | null;
+  scenario: {
+    target: { currentNP: number; targetNP: number; extraCopiesBeyondNP5?: number };
+    counters: { pityDone: number; bonusProgress: number };
+    rate: { source: string };
+    customGuaranteeOptIn?: boolean;
+  };
 }): string {
+  const extra = result.scenario.target.extraCopiesBeyondNP5 ?? 0;
   const lines: string[] = [
     'ANIMUSPHERE — unofficial FGO summon odds calculator (fan tool)',
     '',
-    `Target: ${result.additionalCopies} additional ${result.additionalCopies === 1 ? 'copy' : 'copies'} (NP${result.scenario.target.currentNP} → NP${result.scenario.target.targetNP}), pity ${result.scenario.counters.pityDone}, bonus progress ${result.scenario.counters.bonusProgress}.`,
+    `Target: ${result.additionalCopies} additional ${result.additionalCopies === 1 ? 'copy' : 'copies'} (NP${result.scenario.target.currentNP} → NP${result.scenario.target.targetNP}${extra > 0 ? `, +${extra} beyond NP5` : ''}), pity ${result.scenario.counters.pityDone}, bonus progress ${result.scenario.counters.bonusProgress}.`,
     `Ruleset: ${result.ruleset.id} (verified as of ${result.ruleset.verifiedAsOf}).`,
     '',
   ];
-  const labels: Record<number, string> = { 0.5: '50%', 0.75: '75%', 0.9: '90%', 0.95: '95%', 0.99: '99%' };
+  const labels: Record<number, string> = { 0.5: 'Median — 50%', 0.75: '75%', 0.9: '90% ★ planning point — where many players aim', 0.95: '95%', 0.99: '99%' };
   for (const item of result.inverseByQuantile) {
     const pulls = item.pulls === null ? '—' : fmtInt(item.pulls);
     const sq = item.breakdown === null ? '—' : `${fmtInt(item.breakdown.sqSpent)} SQ`;
     lines.push(`${labels[item.q] ?? item.q}: ${pulls} pulls — ${sq}`);
   }
-  if (result.expectedPulls !== null) lines.push(`Expected average: ${fmtInt(result.expectedPulls)} pulls (long-run average, not a typical banner).`);
+  if (result.expectedPulls !== null) {
+    const expSq = result.expectedBreakdown ? ` — ${fmtInt(result.expectedBreakdown.sqSpent)} SQ` : '';
+    lines.push(`Expected average: ${fmtInt(result.expectedPulls)} pulls${expSq} (long-run average, not a typical banner).`);
+  }
+  const gSq = result.guaranteeBreakdown ? ` (${fmtInt(result.guaranteeBreakdown.sqSpent)} SQ)` : '';
   if (result.structural.certainAt !== null) {
-    lines.push(`Guarantee: by ${fmtInt(result.structural.certainAt)} pulls (${result.structural.guaranteeBasis === 'rate-one' ? 'rate certainty' : 'hard pity'}).`);
+    lines.push(`Guarantee: by ${fmtInt(result.structural.certainAt)} pulls${gSq} (${result.structural.guaranteeBasis === 'rate-one' ? 'rate certainty' : 'hard pity'}).`);
   } else if (result.structural.firstCopyPityGuaranteedAt !== null) {
-    lines.push(`First copy guaranteed by pity at ${fmtInt(result.structural.firstCopyPityGuaranteedAt)} pulls; later copies have no finite guarantee.`);
+    lines.push(`First copy guaranteed by pity at ${fmtInt(result.structural.firstCopyPityGuaranteedAt)} pulls${gSq}; later copies have no finite guarantee.`);
   } else {
     lines.push('Guarantee: no finite guarantee in this mode.');
+  }
+  if (result.scenario.rate.source === 'custom') {
+    lines.push('', customModeWarning(result.scenario.customGuaranteeOptIn === true));
   }
   lines.push('', 'Assumptions:');
   for (const line of assumptionLines(result.assumptionsApplied, result.ruleset)) lines.push(`- ${line}`);

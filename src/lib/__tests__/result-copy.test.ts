@@ -73,6 +73,7 @@ describe('copy builders', () => {
   it('percent formatter obeys structural certainty', () => {
     expect(formatPercent(1, 330, 330)).toBe('100%');
     expect(formatPercent(0.999999, null, 4661)).not.toBe('100%');
+    expect(formatPercent(0.996, null, 700)).toBe('>99.9%'); // integer rounding must not print 100%
     expect(formatPercent(0.78, 330, 73)).toBe('78%');
   });
 
@@ -99,10 +100,26 @@ describe('copy builders', () => {
     const r = buildResult(makeScenario(), RULESET_NA_2026_07_04);
     const text = buildShareText(r);
     expect(text.split('\n')[0]).toBe('ANIMUSPHERE — unofficial FGO summon odds calculator (fan tool)');
-    expect(text).toContain('Guarantee: by 330 pulls (hard pity)');
-    expect(text).toContain('90%: 287 pulls — ');
+    expect(text).toContain('Guarantee: by 330 pulls (900 SQ) (hard pity)');
+    expect(text).toContain('Expected average: 116 pulls — 318 SQ');
+    expect(text).toContain('90% ★ planning point — where many players aim: 287 pulls — 783 SQ');
     expect(r.guaranteeBreakdown?.sqSpent).toBe(900);
     expect(r.expectedBreakdown?.countedObtained).toBeGreaterThanOrEqual(116);
+    expect(r.assumptionsApplied).toContain('bundle-pricing:canonical');
+  });
+
+  it('share text includes the mandatory custom-mode warning for custom rates', () => {
+    const s = makeScenario({ rate: { source: 'custom', valuePerPull: 0.016 } });
+    const r = buildResult(s, RULESET_NA_2026_07_04);
+    const text = buildShareText(r);
+    expect(text).toContain('Custom mode: the 330 guarantee is not modelled for this target.');
+  });
+
+  it('manual mode drops wallet-packaging assumption tokens', () => {
+    const s = makeScenario({ budget: { source: 'manualPulls', manualPulls: 50 } });
+    const r = buildResult(s, RULESET_NA_2026_07_04);
+    expect(r.assumptionsApplied).not.toContain('spend:ticketsFirst');
+    expect(r.assumptionsApplied).not.toContain('bundle-pricing:canonical');
   });
 
   it('ticket evidence sentence only when not official', () => {

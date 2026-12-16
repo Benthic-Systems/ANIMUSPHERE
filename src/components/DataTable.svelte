@@ -4,6 +4,7 @@
 </script>
 
 <table class="data-table">
+  <caption class="visually-hidden">Pulls and Saint Quartz needed at each confidence level</caption>
   <thead>
     <tr>
       <th scope="col">Confidence</th>

@@ -23,7 +23,10 @@ If they disagree, the plan wins and this file gets fixed in the same change.
 
 - Astro static output, `site` + `base` set for the GitHub Pages project site.
 - Svelte 5 island via `client:only="svelte"`. The island self-initializes from the URL
-  codec (Phase 0 bootstrap state only; the Phase 1 store arrives with the UI); no
+  codec on mount (read-only hydrate in Phase 1; write-back is Phase 2). There is no
+  separate store module yet: UI state lives in `Calculator.svelte`, and all calculation,
+  validation, copy, and result assembly is delegated to pure `lib/` builders
+  (`buildResult`, copy builders) — components must not hand-compute results. No
   Astro-passed props, no duplicated static calculator markup.
 - Fallback skeleton + `<noscript>` are static Astro-shell markup **outside** the island,
   removed on mount. A never-mounted client-only component cannot render its own fallback.
@@ -32,9 +35,12 @@ If they disagree, the plan wins and this file gets fixed in the same change.
 
 ## Svelte idiom subset
 
-Components are thin views over pure store transitions in `lib/`. No logic in components,
+Components are thin views over pure `lib/` builders. No logic in components,
 no Svelte stores imported by `lib/`, no framework imports in `lib/`. Document additions
-here before using a new Svelte feature.
+here before using a new Svelte feature. Current idiom subset: runes (`$state`, `$derived`,
+`$effect`, `$props`), snippet children (`Field`/`Panel`/`Disclosure`), callback props.
+Deviation record: `Calculator.svelte` holds UI/input state and derives the scenario
+object; result assembly itself lives in `lib/result.ts` + `lib/copy.ts`.
 
 ## Validator precedence note
 
@@ -52,9 +58,14 @@ claim them:
   forward strip + wallet readout, assumptions layering, copy-as-text sharing with the
   travelling title line — implemented in `Calculator.svelte` over `buildResult()`/copy
   builders. Self-hosted fonts done (`docs/fonts.md`). 320px layout manually verified
-  against the real table on 2026-12-16 (squeezed-320 + iframe screenshots; labels wrap,
-  no horizontal overflow); an *automated* visual-regression harness (Playwright) remains
-  a Phase 1 follow-up gate before it can be called CI evidence.
+  against the real table on 2026-12-16 at commit `17c4547` (evidence retained:
+  `evidence/ui/phase1-desktop-fullpage.jpg` SHA-256 `CA98E2C7…DF9CA`,
+  `evidence/ui/phase1-320-squeezed.jpg` SHA-256 `1CD518DE…EBF42` — the 320px shot forced
+  body width to 320px in the preview tab, table labels wrap with no horizontal overflow);
+  an *automated* visual-regression harness (Playwright) remains a Phase 1 follow-up gate
+  before it can be called CI evidence. Component tests (URL hydrate, clipboard, debounce)
+  are likewise pending as a named gate. Sticky headline bar and 200%-zoom/landscape
+  testing remain deferred enhancers (plan §6).
 - **Phase 2:** share-link write-back UI, chart rendering, hostile-label SVG fixture in
   the chart builder.
 - **Phase 3:** comparison UI and its Playwright smoke test.
@@ -63,10 +74,10 @@ claim them:
 
 ## Compatibility policy
 
-- Codec `v=1` freezes at the first public calculator release (Phase 1). The scaffold
-  itself is deployed and already consumes v1 links, but no public calculator release
-  exists yet, so Phase 0 may still add fields with tests (as `lineupId` was added
-  pre-freeze in plan v6).
+- Codec `v=1` froze at the Phase 1 release commit (`17c4547`). Field additions after
+  this point require a migration fixture (and a codec version bump if the wire format
+  changes incompatibly). Read-side hydration of v1 links shipped in Phase 1; write-back
+  (`replaceState`) is Phase 2.
 - Old-version decoders/migrations are kept permanently once published, with golden-link fixtures.
 - Ruleset changes are data changes: config → seeded MC cross-check → golden diff review →
   tests → `verifiedAsOf` stamp → changelog entry (plan §10).
