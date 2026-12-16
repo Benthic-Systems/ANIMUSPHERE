@@ -18,7 +18,7 @@ If they disagree, the plan wins and this file gets fixed in the same change.
 | `seedValidation.ts` | Exact-key-whitelist + value-invariant seed tests; shipped v1 seeds assert empty exception registry. |
 | `result.ts` | `buildResult()` assembles `{scenario, ruleset, structural, quantiles, cdfSeries, breakdowns, assumptionsApplied[]}` (one `evaluate()` run feeds table and chart alike): qualifiers are generated here, never in UI. |
 | Page title policy | Plain `ANIMUSPHERE` in `<title>`/header/exports line 1. The unofficial-fan-tool qualifier appears once: the site footer (and the closing line of share text). No em dashes in user-visible copy (grep-tested). |
-| `copy.ts` | Pure frozen copy builders (11-pull caveat, custom-mode warning, scoped conversion sentence, validity chip, ticket-evidence sentence, shared `QUANTILE_LABELS`) interpolating ruleset values. |
+| `copy.ts` | Pure copy builders (11-pull caveat, custom-mode warning, scoped conversion sentence, validity chip, ticket-evidence sentence, shared `QUANTILE_LABELS`) interpolating ruleset values; share-text wording was revised in the Phase 3 audit pass (no internal ruleset ids), number formats pinned by tests. |
 | `chart.ts` | Pure CDF chart model + SVG builder over the result `cdfSeries`. Multi-series shape from the start; context-correct XML escaping (scenario labels are hostile input); structural tails (snap to 1 only at/past `certainAt`, plot-clamp with open endpoint otherwise); finite/clamped numbers only. |
 | `compare.ts` | Pure Phase 3 comparison model: B-minus-A quantile/expected/guarantee deltas with like-with-like guarantee scopes (cross-category never deltas), chance-at-budget and SQ-to-90% lines via `formatPercent`, plain `deltaText`, and `summarizeDifferences` for the editor's diff chips. Plans are mutually exclusive alternatives; counters never carry between plans in v1. |
 | `urlSync.ts` | Pure write-back decisions: canonical encoding via the codec, order-insensitive equality short-circuit, protected-import guard, scenario-cap guard. All DOM/`replaceState` stays in the island. |
@@ -113,8 +113,10 @@ none of them):
   reset, compared-model points derived from displayed percents, hypothetical
   guarantee labelling, per-plan accessible names/shortfall/daily flags, k=0 compare
   reachability, chart left-margin clip fix with a "You" wallet marker and labelled
-  lone series, sticky headline within the odds panel (the full two-column sticky
-  layout remains deferred), and plain-language/copy cleanup.
+  lone series, and plain-language/copy cleanup. (A sticky headline was tried and
+  reverted in the re-audit: the headline section is too short for sticky to travel;
+  the sticky-bar/two-column layout remains a named deferred gate, as does the
+  automated Playwright/component harness.)
 - A seeded Monte-Carlo cross-check **is** in the suite from Phase 0 (`mc.test.ts`,
   deterministic PRNG, CDF tolerance max(0.5pp, 4·SE)).
 

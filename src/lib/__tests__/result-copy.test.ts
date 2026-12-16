@@ -123,6 +123,19 @@ describe('copy builders', () => {
     expect(r.assumptionsApplied).not.toContain('bundle-pricing:canonical');
   });
 
+  it('share text carries readable server provenance, never the internal ruleset id', () => {
+    const text = buildShareText(buildResult(makeScenario(), RULESET_NA_2026_07_04));
+    expect(text).toContain('North America server rules');
+    expect(text).toContain('Rules checked on 2026-12-15');
+    expect(text).not.toContain('na-2026-07-04');
+  });
+
+  it('rate-one share line says Sure thing, matching chart and compare labels', () => {
+    const s = makeScenario({ rate: { source: 'custom', valuePerPull: 1 }, guaranteeMode: 'none' });
+    const text = buildShareText(buildResult(s, RULESET_NA_2026_07_04));
+    expect(text).toContain('Sure thing (every pull works): by 1 pull');
+  });
+
   it('ticket evidence sentence only when not official', () => {
     expect(ticketEvidenceSentence(RULESET_NA_2026_07_04)).toContain('(community)');
     const official = { ...RULESET_NA_2026_07_04, cost: { ...RULESET_NA_2026_07_04.cost, ticketAdvancesBonusEvidence: 'official' as const } };

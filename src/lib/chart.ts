@@ -154,13 +154,18 @@ function buildSeries(input: ChartSeriesInput): ChartSeriesModel {
     }
     // The person's own point ("You: 110 pulls, 59%") ties the curve to their
     // wallet; the Average stays table-only so in-chart labels stop piling up.
-    const youPulls = finitePulls(input.youPulls ?? null);
+    // The label always states the true count; the dot position is clamped to
+    // the display domain below, since a wallet can exceed the guarantee.
+    const youRaw = input.youPulls ?? null;
+    const youPulls =
+      typeof youRaw === 'number' && Number.isFinite(youRaw) && youRaw >= 0 ? Math.round(youRaw) : null;
     if (youPulls !== null) {
+      const youCdf = cdfAtPulls(youPulls);
       markers.push({
         kind: 'you',
         pulls: youPulls,
-        cdf: cdfAtPulls(youPulls),
-        shortLabel: `You: ${fmt(youPulls)} pulls, ${formatPercent(cdfAtPulls(youPulls), certainAt, youPulls)}`,
+        cdf: youCdf,
+        shortLabel: `You: ${fmt(youPulls)} pulls, ${formatPercent(youCdf, certainAt, youPulls)}`,
       });
     }
     if (certainAt !== null) {
@@ -185,21 +190,27 @@ function buildSeries(input: ChartSeriesInput): ChartSeriesModel {
   // to float saturation, thousands of pulls past every marker); the open
   // endpoint plus annotations state that the chance keeps rising from there.
   const seriesEnd = series.length - 1;
+  // The You marker never stretches the domain (a huge typed pull count must
+  // not compress the curve); its dot clamps to the domain edge instead.
+  const domainMarkers = markers.filter((m) => m.kind !== 'you');
   let xMax: number;
   if (tail === 'asymptote') {
     const q99 = input.quantiles.find((t) => t.q === 0.99)?.pulls ?? null;
-    const anchor = Math.max(q99 ?? 0, ...markers.map((m) => m.pulls), 0);
+    const anchor = Math.max(q99 ?? 0, ...domainMarkers.map((m) => m.pulls), 0);
     const capped = anchor > 0 ? Math.min(seriesEnd, Math.max(anchor, Math.ceil(anchor * 1.1))) : seriesEnd;
     // Never let the cap push an included marker off-canvas (for example a
     // first-copy guarantee past a float-saturated series end).
-    xMax = Math.max(capped, ...markers.map((m) => m.pulls), 0);
+    xMax = Math.max(capped, ...domainMarkers.map((m) => m.pulls), 0);
     if (k > 0) {
       markers.push({ kind: 'asymptote', pulls: xMax, cdf: cdfAtPulls(xMax), shortLabel: 'Never quite 100%' });
     }
   } else if (tail === 'never') {
-    xMax = Math.max(seriesEnd, ...markers.map((m) => m.pulls), 10);
+    xMax = Math.max(seriesEnd, ...domainMarkers.map((m) => m.pulls), 10);
   } else {
-    xMax = Math.max(seriesEnd, certainAt ?? 0, ...markers.map((m) => m.pulls), 0);
+    xMax = Math.max(seriesEnd, certainAt ?? 0, ...domainMarkers.map((m) => m.pulls), 0);
+  }
+  for (const m of markers) {
+    if (m.kind === 'you' && m.pulls > xMax) m.pulls = xMax;
   }
 
   // Downsample for rendering while always keeping marker positions (and the
@@ -257,7 +268,8 @@ export function buildChartModel(
   const labelSeries = opts?.labelSeries === true || clean.length > 1;
   if (labelSeries) {
     series.forEach((s, i) => {
-      const prefix = `${clean[i].label ?? ''}: `;
+      const rawLabel = clean[i].label ?? '';
+      const prefix = rawLabel ? `${rawLabel}: ` : '';
       s.markers = s.markers.map((m) => ({ ...m, shortLabel: `${prefix}${m.shortLabel}` }));
     });
   }
@@ -271,7 +283,7 @@ export function buildChartModel(
 
   const annotations: string[] = [];
   clean.forEach((input, i) => {
-    const prefix = labelSeries ? `${input.label ?? ''}: ` : '';
+    const prefix = labelSeries && input.label ? `${input.label}: ` : '';
     const model = series[i];
     if (input.additionalCopies === 0) {
       annotations.push(`${prefix}You already have these copies.`);
@@ -279,6 +291,12 @@ export function buildChartModel(
     }
     for (const item of input.quantiles) {
       if (item.pulls !== null) annotations.push(`${prefix}${quantileLabel(item.q)}: ${fmt(item.pulls)} pulls`);
+    }
+    const youRaw = input.youPulls ?? null;
+    if (typeof youRaw === 'number' && Number.isFinite(youRaw) && youRaw >= 0) {
+      const yp = Math.round(youRaw);
+      const cdf = clamp01(input.cdfSeries[Math.min(yp, Math.max(0, input.cdfSeries.length - 1))] ?? 0);
+      annotations.push(`${prefix}You: ${fmt(yp)} pulls, ${formatPercent(cdf, input.certainAt, yp)}.`);
     }
     if (input.expectedPulls !== null) {
       annotations.push(`${prefix}Average over many games: ${fmt(input.expectedPulls)} pulls (not a typical banner).`);
@@ -314,9 +332,10 @@ export function buildChartModel(
 
 const W = 640;
 const H = 360;
-// Left margin must fit the widest axis label ("100%") at the phone-boosted
-// 38px label size (~84 units), end-anchored 10 units inside the axis.
-const LEFT = 96;
+// Left margin must fit the widest axis label ("100%"), end-anchored 10 units
+// inside the axis. Measured in-browser at the phone-boosted 38px size the
+// label is ~70 units wide, leaving comfortable clearance at LEFT=104.
+const LEFT = 104;
 const RIGHT = 20;
 const TOP = 24;
 const BOTTOM = 46;
@@ -353,6 +372,10 @@ export function renderChartSvg(model: ChartModel): string {
     );
   }
 
+  // Label de-collision is shared across series: in compare mode identical
+  // plans place markers at identical spots, and later series must stack
+  // their labels instead of overprinting the earlier ones.
+  const placed: { x: number; y: number }[] = [];
   model.series.forEach((s, i) => {
     const d = s.points.map((p, idx) => `${idx === 0 ? 'M' : 'L'}${c(sx(p.x))},${c(sy(p.y))}`).join(' ');
     parts.push(
@@ -360,7 +383,6 @@ export function renderChartSvg(model: ChartModel): string {
       `<title>${escapeXmlText(s.label)}: chance as pulls grow</title>`,
       `<path class="chart-line${i > 0 ? ` chart-line-alt${((i - 1) % 2) + 1}` : ''}" d="${d}"/>`,
     );
-    const placed: { x: number; y: number }[] = [];
     for (const m of s.markers) {
       const cx = sx(m.pulls);
       const cy = sy(m.cdf);
@@ -368,7 +390,11 @@ export function renderChartSvg(model: ChartModel): string {
       parts.push(
         `<circle class="${open ? 'chart-marker-open-dot' : 'chart-marker-dot'}" cx="${c(cx)}" cy="${c(cy)}" r="7"/>`,
       );
-      const anchor = cx > W - RIGHT - 130 ? 'end' : cx < LEFT + 80 ? 'start' : 'middle';
+      // Label-aware anchoring: estimate the rendered width (conservative for
+      // the phone-boosted 38px bold labels) so long labels such as
+      // "Plan B: You: 1,100 pulls, 59%" never spill past the plot edge.
+      const estW = m.shortLabel.length * 17;
+      const anchor = cx + estW / 2 > W - RIGHT - 6 ? 'end' : cx - estW / 2 < LEFT + 6 ? 'start' : 'middle';
       const tx = anchor === 'end' ? cx - 12 : anchor === 'start' ? cx + 12 : cx;
       let ty = cy < TOP + 34 ? cy + 30 : cy - 14;
       // Stack labels that land on the same spot (coincident markers) apart.

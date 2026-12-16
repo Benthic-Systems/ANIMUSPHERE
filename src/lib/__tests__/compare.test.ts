@@ -163,6 +163,54 @@ describe('buildComparison', () => {
     expect(m.expected.deltaPulls).toBe(233);
   });
 
+  it('owned certainty wording never credits pull counts', () => {
+    const a = makeScenario({ target: { kind: 'ssr-servant', currentNP: 1, targetNP: 1 } });
+    const b = makeScenario({ rate: { source: 'custom', valuePerPull: 0.01605 }, guaranteeMode: 'none' });
+    const m = buildComparison(buildResult(a, NA), buildResult(b, NA));
+    expect(m.lines).toContain('Plan B is not certain to get the copies with those pulls.');
+    expect(m.lines.some((l) => l.includes('for sure at that many pulls'))).toBe(false);
+  });
+
+  it('owned vs owned emits no dangling chance comparison', () => {
+    const a = makeScenario({ target: { kind: 'ssr-servant', currentNP: 2, targetNP: 2 } });
+    const m = buildComparison(buildResult(a, NA), buildResult(a, NA));
+    expect(m.lines[0]).toContain('Plan A: you already have the copies. Plan B: you already have the copies.');
+    expect(m.lines.some((l) => l.includes('same as Plan A'))).toBe(false);
+  });
+
+  it('one typed pull is singular', () => {
+    const a = makeScenario({ budget: { source: 'manualPulls', manualPulls: 1 } });
+    const m = buildComparison(buildResult(a, NA), buildResult(np(1), NA));
+    expect(m.lines[0]).toContain('Plan A has 1 pull you typed:');
+  });
+
+  it('pretend guarantee vs no guarantee: pretend note wins and nothing deltas', () => {
+    const a = makeScenario({ guaranteeMode: 'none' });
+    const b = makeScenario({ rate: { source: 'custom', valuePerPull: 0.016 }, guaranteeMode: 'specific', customGuaranteeOptIn: true });
+    const m = buildComparison(buildResult(a, NA), buildResult(b, NA));
+    expect(m.guarantee.note).toBe('Plan B guaranteed copy is pretend (your own chance).');
+    expect(m.guarantee.deltaPulls).toBeNull();
+  });
+
+  it('pretend first-copy guarantee is labelled pretend', () => {
+    const b = makeScenario({
+      rulesetId: 'toy-once-per-lineup',
+      rate: { source: 'custom', valuePerPull: 0.016 },
+      guaranteeMode: 'specific',
+      customGuaranteeOptIn: true,
+      target: { kind: 'ssr-servant', currentNP: 0, targetNP: 2 },
+    });
+    const m = buildComparison(buildResult(np(1), NA), buildResult(b, ONCE_RULESET));
+    expect(m.guarantee.labelB).toBe('Pretend first copy guaranteed');
+  });
+
+  it('guarantee row carries the assumed-Paid-SQ flags', () => {
+    const a = makeScenario({ wallet: { sq: 900, tickets: 0, plannedDailyPulls: 3 } });
+    const m = buildComparison(buildResult(a, NA), buildResult(a, NA));
+    expect(m.guarantee.dailyA).toBe(true);
+    expect(m.guarantee.dailyB).toBe(true);
+  });
+
   it('already-owned vs already-owned: no guarantee delta', () => {
     const a = makeScenario({ target: { kind: 'ssr-servant', currentNP: 2, targetNP: 2 } });
     const m = buildComparison(buildResult(a, NA), buildResult(a, NA));
@@ -203,6 +251,18 @@ describe('summarizeDifferences', () => {
     expect(lines).toContain('Guaranteed copy already used: Plan A no, Plan B yes');
     expect(lines).toContain('Pulls you can spend: Plan A 100, Plan B 200');
     expect(lines).toContain('Paid stones you have: Plan A not set, Plan B 100');
+  });
+
+  it('chance chip percent has no float artefacts', () => {
+    const a = makeScenario();
+    const b = makeScenario({ rate: { source: 'custom', valuePerPull: 0.014 } });
+    expect(summarizeDifferences(a, b)).toContain('Chance: Plan A uses the normal featured chance, Plan B uses 1.4% (your own chance)');
+  });
+
+  it('banner chip never leaks the raw currentLineup kind', () => {
+    const a = makeScenario();
+    const b = makeScenario({ kind: 'newLineup' });
+    expect(summarizeDifferences(a, b)).toContain('Banner: Plan A is this banner, Plan B is a new banner');
   });
 
   it('field groups are labelled with values', () => {

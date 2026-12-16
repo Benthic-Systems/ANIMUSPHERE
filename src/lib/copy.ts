@@ -98,7 +98,7 @@ export function assumptionLines(
     if (token.startsWith('verified-as-of:')) return `Rules checked on ${token.slice('verified-as-of:'.length)}`;
     if (token.startsWith('rate:preset:solo-ssr:')) return 'Chance: the normal featured chance';
     if (token.startsWith('rate:custom:')) {
-      const pct = Number(token.slice('rate:custom:'.length)) * 100;
+      const pct = parseFloat((Number(token.slice('rate:custom:'.length)) * 100).toPrecision(12));
       return `Chance: your own ${Number.isFinite(pct) ? pct : token.slice('rate:custom:'.length)}%`;
     }
     if (token === 'guarantee:specific') return `Guarantee counted: copy by pull ${ruleset.pity.threshold}`;
@@ -152,7 +152,6 @@ export function buildShareText(result: {
     'ANIMUSPHERE',
     '',
     `Target: ${result.additionalCopies} additional ${result.additionalCopies === 1 ? 'copy' : 'copies'} (NP${result.scenario.target.currentNP} → NP${result.scenario.target.targetNP}${extra > 0 ? `, +${extra} beyond NP5` : ''}), pity ${result.scenario.counters.pityDone}, bonus progress ${result.scenario.counters.bonusProgress}.`,
-    `Rules checked on ${result.ruleset.verifiedAsOf}.`,
     '',
   ];
   for (const item of result.inverseByQuantile) {

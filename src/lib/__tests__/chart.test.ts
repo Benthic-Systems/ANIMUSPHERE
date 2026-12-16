@@ -50,6 +50,22 @@ describe('chart model vs table agreement', () => {
     expect(guarantee.shortLabel).toBe('Guaranteed copy');
   });
 
+  it('you marker beyond the domain clamps its dot but keeps the true count', () => {
+    const input = { ...inputFor(makeScenario()), youPulls: 100000 };
+    const model = buildChartModel([input]);
+    expect(model.xMax).toBe(330);
+    const you = model.series[0].markers.find((m) => m.kind === 'you')!;
+    expect(you.pulls).toBe(330);
+    expect(you.shortLabel).toBe('You: 100,000 pulls, 100%');
+    expect(model.annotations).toContain('You: 100,000 pulls, 100%.');
+  });
+
+  it('negative youPulls hides the marker entirely', () => {
+    const model = buildChartModel([{ ...inputFor(makeScenario()), youPulls: -5 }]);
+    expect(model.series[0].markers.some((m) => m.kind === 'you')).toBe(false);
+    expect(model.annotations.some((a) => a.startsWith('You:'))).toBe(false);
+  });
+
   it('labelSeries labels a lone compare series (never anonymous)', () => {
     const input = { ...inputFor(makeScenario()), label: 'Plan B' };
     const model = buildChartModel([input], { labelSeries: true });

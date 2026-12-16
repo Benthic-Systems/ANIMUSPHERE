@@ -166,9 +166,8 @@ footer.site-footer p {
 fieldset.fieldset { border: 0; margin: 0; padding: 0 0 0.85rem; min-width: 0; }
 /* Disabled groups (paid/daily fields before their checkbox, pity fields
    when no guarantee applies) must read as off at a glance. */
-fieldset.fieldset:disabled { opacity: 0.55; }
+fieldset.fieldset:disabled { opacity: 0.7; }
 fieldset.fieldset legend { font-weight: 600; margin-bottom: 0.25rem; padding: 0; }
-fieldset.fieldset:disabled { opacity: 0.55; }
 
 .wallet-grid {
   display: grid;
@@ -247,18 +246,13 @@ fieldset.fieldset:disabled { opacity: 0.55; }
 }
 .radio-card-title { font-weight: 700; }
 .radio-card-desc { color: var(--muted); font-size: 0.875rem; }
+/* On the selected gold-tint fill, muted text would fall below 7:1; use ink. */
+.radio-card.selected .radio-card-desc { color: var(--ink); }
 
 .headline-strip {
   font-size: 1.5rem;
   font-weight: 700;
   margin: 0;
-  /* Stick while the odds panel scrolls under it (sticky-headline enhancer). */
-  position: sticky;
-  top: 0.5rem;
-  z-index: 3;
-  background: var(--surface);
-  border-radius: 8px;
-  padding: 0.35rem 0.5rem;
 }
 .wallet-readout { color: var(--muted); margin: 0.25rem 0 0; }
 
@@ -303,13 +297,6 @@ fieldset.fieldset:disabled { opacity: 0.55; }
   color: var(--muted);
   font-size: 0.875rem;
 }
-.shortfall {
-  color: var(--ink);
-  border-left: 3px solid var(--gold);
-  padding-left: 0.5rem;
-  font-weight: 700;
-}
-
 .assumption-list { margin: 0.5rem 0; padding-left: 1.25rem; }
 .assumption-list li { margin: 0.2rem 0; }
 .disclosure { margin-top: 0.75rem; }
@@ -485,7 +472,7 @@ fieldset.fieldset:disabled { opacity: 0.55; }
   align-items: center;
   gap: 0.75rem;
   flex-wrap: wrap;
-  margin-top: 1rem;
+  margin-bottom: 1rem;
 }
 .compare-toggle-row .field { margin-bottom: 0; }
 .compare-subhead {

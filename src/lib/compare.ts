@@ -31,6 +31,9 @@ export interface GuaranteeCompare {
   deltaPulls: number | null;
   deltaSq: number | null;
   note: string | null;
+  /** True when that plan's guarantee SQ assumes Paid SQ for daily pulls. */
+  dailyA: boolean;
+  dailyB: boolean;
 }
 
 export interface ComparisonModel {
@@ -65,7 +68,12 @@ function guaranteeInfo(r: AssembledResult): { label: string; pulls: number | nul
     return { label: 'Sure thing (every pull works)', pulls: st.certainAt, category: 'all', hypothetical: false };
   }
   if (st.firstCopyPityGuaranteedAt !== null) {
-    return { label: 'First copy guaranteed', pulls: st.firstCopyPityGuaranteedAt, category: 'first', hypothetical };
+    return {
+      label: hypothetical ? 'Pretend first copy guaranteed' : 'First copy guaranteed',
+      pulls: st.firstCopyPityGuaranteedAt,
+      category: 'first',
+      hypothetical,
+    };
   }
   return { label: 'No guaranteed copy here', pulls: null, category: 'none', hypothetical: false };
 }
@@ -91,22 +99,17 @@ const serverName = (rulesetId: string): string =>
   rulesetId.startsWith('na-') ? 'North America' : rulesetId.startsWith('jp-') ? 'Japan' : rulesetId;
 
 const chanceWord = (s: Scenario): string => {
-  if (s.rate.source !== 'custom') return 'the normal featured chance';
-  const pct = s.rate.valuePerPull * 100;
-  return `${Number.isFinite(pct) ? pct : '?'}% (your own chance)`;
+  if (s.rate.source !== 'custom') return 'uses the normal featured chance';
+  // toPrecision(12) round-trip kills float artefacts (1.4% must not print as 1.4000000000000001%).
+  const pct = parseFloat((s.rate.valuePerPull * 100).toPrecision(12));
+  return `uses ${Number.isFinite(pct) ? pct : '?'}% (your own chance)`;
 };
 
 const guaranteeModeWord = (mode: string): string =>
   mode === 'specific' ? 'a guaranteed copy is counted' : mode === 'none' ? 'no guaranteed copy is counted' : mode;
 
 const kindWord = (kind: string): string =>
-  kind === 'newLineup'
-    ? 'a new banner'
-    : kind === 'carried-exception'
-      ? 'counts carried from an earlier banner'
-      : kind === 'valid-same-banner'
-        ? 'this banner'
-        : kind;
+  kind === 'newLineup' ? 'a new banner' : kind === 'currentLineup' || kind === 'valid-same-banner' ? 'this banner' : kind;
 
 const knownWord = (v: number | undefined): string => (v === undefined ? 'not set' : fmt(v));
 
@@ -231,13 +234,15 @@ export function buildComparison(a: AssembledResult, b: AssembledResult): Compari
         ? `Plan ${side} already has these copies.`
         : `Only Plan ${side} reaches a guarantee here.`;
   let guaranteeNote: string | null = null;
-  if (gA.pulls !== null && gB.pulls === null) guaranteeNote = onlyNote('A', gA.category);
+  const pretendMismatch = gA.hypothetical !== gB.hypothetical && (gA.pulls !== null || gB.pulls !== null);
+  if (pretendMismatch) {
+    guaranteeNote = `Plan ${gA.hypothetical ? 'A' : 'B'} guaranteed copy is pretend (your own chance).`;
+  } else if (gA.pulls !== null && gB.pulls === null) guaranteeNote = onlyNote('A', gA.category);
   else if (gB.pulls !== null && gA.pulls === null) guaranteeNote = onlyNote('B', gB.category);
   else if (gA.category === 'none' && gB.category === 'none') guaranteeNote = 'No guaranteed copy in either plan.';
-  else if (gA.hypothetical !== gB.hypothetical) {
-    guaranteeNote = `Plan ${gA.hypothetical ? 'A' : 'B'} guaranteed copy is pretend (your own chance).`;
-  } else if (gA.category !== gB.category) guaranteeNote = `Plan A: ${gA.label}. Plan B: ${gB.label}.`;
-  const sameCategory = gA.category === gB.category && gA.pulls !== null && gB.pulls !== null;
+  else if (gA.category !== gB.category) guaranteeNote = `Plan A: ${gA.label}. Plan B: ${gB.label}.`;
+  // A pretend guarantee never deltas against a real one, even in one scope.
+  const sameCategory = !pretendMismatch && gA.category === gB.category && gA.pulls !== null && gB.pulls !== null;
   const gSqA = a.guaranteeBreakdown?.sqSpent ?? null;
   const gSqB = b.guaranteeBreakdown?.sqSpent ?? null;
   const guarantee: GuaranteeCompare = {
@@ -250,33 +255,48 @@ export function buildComparison(a: AssembledResult, b: AssembledResult): Compari
     deltaPulls: sameCategory ? (gB.pulls ?? 0) - (gA.pulls ?? 0) : null,
     deltaSq: sameCategory && gSqA !== null && gSqB !== null ? gSqB - gSqA : null,
     note: guaranteeNote,
+    dailyA: a.guaranteeBreakdown?.dailyAssumesPaidSq ?? false,
+    dailyB: b.guaranteeBreakdown?.dailyAssumesPaidSq ?? false,
   };
 
   const lines: string[] = [];
   if (a.forwardCdf !== null && b.forwardCdf !== null) {
     const pa = formatPercent(a.forwardCdf, a.structural.certainAt, countedOf(a));
     const pb = formatPercent(b.forwardCdf, b.structural.certainAt, countedOf(b));
-    const srcWord = (r: AssembledResult): string => (r.scenario.budget.source === 'manualPulls' ? 'pulls you typed' : 'pulls');
-    const part = (r: AssembledResult, side: 'A' | 'B', pct: string): string =>
-      r.additionalCopies === 0
-        ? `Plan ${side}: you already have the copies.`
-        : `Plan ${side} has ${fmt(countedOf(r))} ${srcWord(r)}: ${pct} chance.`;
+    const srcWord = (r: AssembledResult, n: number): string =>
+      r.scenario.budget.source === 'manualPulls' ? `${n === 1 ? 'pull' : 'pulls'} you typed` : n === 1 ? 'pull' : 'pulls';
+    const part = (r: AssembledResult, side: 'A' | 'B', pct: string): string => {
+      if (r.additionalCopies === 0) return `Plan ${side}: you already have the copies.`;
+      const n = countedOf(r);
+      return `Plan ${side} has ${fmt(n)} ${srcWord(r, n)}: ${pct} chance.`;
+    };
     lines.push(`${part(a, 'A', pa)} ${part(b, 'B', pb)}`);
     // Points come from the displayed percents, never from raw CDFs rounded
     // independently: the printed difference must match the printed numbers.
-    const plainPct = (s: string): number | null => (/^\d+%$/.test(s) ? parseInt(s, 10) : null);
-    const pA = plainPct(pa);
-    const pB = plainPct(pb);
-    if (pA !== null && pB !== null) {
-      const points = pB - pA;
-      const word = Math.abs(points) === 1 ? 'point' : 'points';
-      if (points > 0) lines.push(`Plan B chance is ${fmt(points)} ${word} higher than Plan A.`);
-      else if (points < 0) lines.push(`Plan B chance is ${fmt(-points)} ${word} lower than Plan A.`);
-      else lines.push('Plan B chance is the same as Plan A.');
-    } else if (pa === '100%' && pb !== '100%') {
-      lines.push('Plan A gets the copies for sure at that many pulls. Plan B does not.');
-    } else if (pb === '100%' && pa !== '100%') {
-      lines.push('Plan B gets the copies for sure at that many pulls. Plan A does not.');
+    // Both already-owned: the parts above already say everything; no line.
+    if (a.additionalCopies > 0 || b.additionalCopies > 0) {
+      const plainPct = (s: string): number | null => (/^\d+%$/.test(s) ? parseInt(s, 10) : null);
+      const pA = plainPct(pa);
+      const pB = plainPct(pb);
+      if (pA !== null && pB !== null) {
+        const points = pB - pA;
+        const word = Math.abs(points) === 1 ? 'point' : 'points';
+        if (points > 0) lines.push(`Plan B chance is ${fmt(points)} ${word} higher than Plan A.`);
+        else if (points < 0) lines.push(`Plan B chance is ${fmt(-points)} ${word} lower than Plan A.`);
+        else lines.push('Plan B chance is the same as Plan A.');
+      } else if (pa === '100%' && pb !== '100%') {
+        lines.push(
+          a.additionalCopies === 0
+            ? 'Plan B is not certain to get the copies with those pulls.'
+            : 'Plan A gets the copies for sure at that many pulls. Plan B does not.',
+        );
+      } else if (pb === '100%' && pa !== '100%') {
+        lines.push(
+          b.additionalCopies === 0
+            ? 'Plan A is not certain to get the copies with those pulls.'
+            : 'Plan B gets the copies for sure at that many pulls. Plan A does not.',
+        );
+      }
     }
     // Both non-plain (e.g. >99.9% vs >99.99%): no points claim; the percents
     // printed above carry the information without fake precision.
@@ -284,7 +304,8 @@ export function buildComparison(a: AssembledResult, b: AssembledResult): Compari
   const row90 = rows.find((r) => r.q === 0.9);
   if (row90) {
     const neverA = row90.pullsA === null;
-    const neverB = row90.pullsB === null;
+    // A missing B quantile (unreachable via buildResult) is not "never".
+    const neverB = bByQ.has(0.9) && row90.pullsB === null;
     if (neverA && neverB) {
       lines.push('Neither plan reaches 90% here.');
     } else {
