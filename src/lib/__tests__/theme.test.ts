@@ -48,13 +48,27 @@ describe('markup copy guardrails', () => {
   });
 
   it('no literal 330 / 900 / 0.8% or banned phrases in markup copy', () => {
-    const bannedSubstrings = ['330', '900', '0.8%'];
+    const bannedSubstrings = ['330', '900', '0.8%', '—'];
     const bannedPhrases = ['close approximat', 'cheapest', 'optimally priced', 'does not affect ssr odds'];
     for (const file of markupFiles) {
       const text = readFileSync(file, 'utf8');
       for (const b of bannedSubstrings) expect(text, `${file} contains ${b}`).not.toContain(b);
       const lower = text.toLowerCase();
       for (const p of bannedPhrases) expect(lower, `${file} contains "${p}"`).not.toContain(p);
+    }
+  });
+
+  it('qualifier phrase appears once in the page footer and nowhere else in markup', () => {
+    const phrase = 'unofficial FGO summon odds calculator';
+    const astro = readFileSync(new URL('../../pages/index.astro', import.meta.url), 'utf8');
+    expect(astro.match(new RegExp(phrase, 'g'))).toHaveLength(1);
+    for (const file of markupFiles.filter((f) => f.endsWith('.svelte'))) {
+      expect(readFileSync(file, 'utf8'), file).not.toContain(phrase);
+    }
+    // No em dashes in the user-visible copy builders either.
+    for (const rel of ['../copy.ts', '../result.ts']) {
+      const text = readFileSync(new URL(rel, import.meta.url), 'utf8');
+      expect(text, rel).not.toContain('—');
     }
   });
 });

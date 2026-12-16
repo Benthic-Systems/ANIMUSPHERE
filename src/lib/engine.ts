@@ -1,7 +1,7 @@
 import type { Ruleset, Scenario } from './types';
 
 // Pure summon kernel (plan §4). Certainty is derived STRUCTURALLY from
-// mode/ruleset state — the float CDF is never consulted for certainty.
+// mode/ruleset state: the float CDF is never consulted for certainty.
 
 export type GuaranteeBasis = 'pity' | 'rate-one' | null;
 
@@ -100,7 +100,7 @@ export function evaluate(scenario: Scenario, ruleset: Ruleset, opts?: { maxSteps
     return { additionalCopies: 0, structural, cdfAt: () => 1, quantile: () => 0, expectedPulls: 0, cdfSeries: cdf };
   }
 
-  // p=0 with no applicable hard pity is provably "never" — a mathematical null,
+  // p=0 with no applicable hard pity is provably "never": a mathematical null,
   // distinct from a work-budget trip (plan §4 degenerate matrix).
   if (p === 0 && structural.certainAt === null) {
     return {

@@ -2,7 +2,7 @@ import type { Ruleset, Scenario, ValidationResult } from './types';
 
 // One pure validator gating UI entry AND URL import (plan §5).
 // Input is never mutated. The scenario is rebuilt field-by-field (whitelist):
-// unknown fields are dropped with a notice, never retained — a stored
+// unknown fields are dropped with a notice, never retained: a stored
 // `additionalCopies` therefore cannot survive validation. Only the listed
 // canonicalisations may normalise, always with a notice.
 
@@ -124,7 +124,7 @@ export function validateScenario(input: unknown, ruleset: Ruleset): ValidationRe
     }
   }
 
-  // Scope (IDs stored trimmed — padded/unpadded spellings are the same group).
+  // Scope (IDs stored trimmed: padded/unpadded spellings are the same group).
   if (!scope) err('scope-missing');
   let continuityExceptionId: string | undefined;
   if (scope) {

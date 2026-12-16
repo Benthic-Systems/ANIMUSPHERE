@@ -5,7 +5,7 @@ import { makeScenario } from './fixtures';
 
 // Seeded Monte-Carlo cross-check (plan §7): independent action-level simulator
 // vs engine CDF at 329/330, c0=329, p∈{0,1}-adjacent grid points.
-// Deterministic PRNG (mulberry32, fixed seed) — same result every run.
+// Deterministic PRNG (mulberry32, fixed seed): same result every run.
 // Tolerance: max(0.5pp, 4·SE) on CDF values (never quantile equality).
 
 function mulberry32(seed: number) {

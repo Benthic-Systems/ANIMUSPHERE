@@ -4,7 +4,7 @@ import { RULESET_NA_2026_07_04 } from '../rulesets';
 import type { Ruleset, Scenario } from '../types';
 import { makeScenario, type ScenarioOverrides } from './fixtures';
 
-// Synthetic fixture exceptions only — shipped v1 registries are empty (plan §5 Option B).
+// Synthetic fixture exceptions only: shipped v1 registries are empty (plan §5 Option B).
 const SYNTHETIC: Ruleset = {
   ...RULESET_NA_2026_07_04,
   id: 'synthetic',

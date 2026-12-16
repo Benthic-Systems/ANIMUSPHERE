@@ -202,7 +202,7 @@
       } catch (e) {
         resultError =
           e instanceof WorkBudgetError
-            ? 'That wallet is too large to work out here — try smaller SQ or ticket numbers.'
+            ? 'That wallet is too large to work out here. Try smaller SQ or ticket numbers.'
             : 'Calculation could not complete for these inputs.';
       }
     }
@@ -245,7 +245,7 @@
 
   const errorText = (code: string): string => {
     const map: Record<string, string> = {
-      'pityDone-invalid': `Enter a whole number below ${threshold}. At ${threshold} the guaranteed copy should already have triggered — check Summon History.`,
+      'pityDone-invalid': `Enter a whole number below ${threshold}. At ${threshold} the guaranteed copy should already have triggered. Check Summon History.`,
       'bonusProgress-invalid': 'Enter a whole number from 0 to 9.',
       'sq-invalid': 'Enter a whole number of 0 or more.',
       'tickets-invalid': 'Enter a whole number of 0 or more.',
@@ -283,7 +283,7 @@
     if (threshold > 0) remainingStr = String(threshold);
   }
 
-  /** Convert the canonical count on mode switch — never silently reset it. */
+  /** Convert the canonical count on mode switch. Never silently reset it. */
   function setPityMode(next: 'done' | 'remaining') {
     if (next === 'remaining') {
       const done = parseIntStrict(pityDoneStr);
@@ -330,9 +330,9 @@
     const r = computed.result;
     if (!r) return [];
     const labels: Record<number, string> = {
-      0.5: 'Median — 50%',
+      0.5: 'Median - 50%',
       0.75: '75%',
-      0.9: '90% ★ planning point — where many players aim',
+      0.9: '90% ★ planning point, where many players aim',
       0.95: '95%',
       0.99: '99%',
     };
@@ -350,21 +350,21 @@
       const b = item.breakdown;
       return {
         label: labels[item.q] ?? `${item.q * 100}%`,
-        pulls: item.pulls === null ? '—' : fmt(item.pulls),
-        sq: b === null ? '—' : `${fmt(b.sqSpent)} SQ`,
+        pulls: item.pulls === null ? '-' : fmt(item.pulls),
+        sq: b === null ? '-' : `${fmt(b.sqSpent)} SQ`,
         subtext: subtextsFor(b),
       };
     });
     const expDaily = r.expectedBreakdown?.dailyAssumesPaidSq ? ' · incl. assumed Paid SQ' : '';
     rows.push({
       label: 'Expected average',
-      pulls: r.expectedPulls === null ? '—' : fmt(r.expectedPulls),
-      sq: r.expectedBreakdown === null ? '—' : `${fmt(r.expectedBreakdown.sqSpent)} SQ`,
+      pulls: r.expectedPulls === null ? '-' : fmt(r.expectedPulls),
+      sq: r.expectedBreakdown === null ? '-' : `${fmt(r.expectedBreakdown.sqSpent)} SQ`,
       subtext: `long-run average, not a typical banner${expDaily}`,
       kind: 'expected',
     });
     const st = r.structural;
-    const gSq = r.guaranteeBreakdown === null ? '—' : `${fmt(r.guaranteeBreakdown.sqSpent)} SQ`;
+    const gSq = r.guaranteeBreakdown === null ? '-' : `${fmt(r.guaranteeBreakdown.sqSpent)} SQ`;
     if (st.certainAt !== null && st.guaranteeBasis === 'pity') {
       rows.push({ label: 'Guaranteed by pity', pulls: fmt(st.certainAt), sq: gSq, kind: 'guarantee' });
     } else if (st.certainAt !== null && st.guaranteeBasis === 'rate-one') {
@@ -378,7 +378,7 @@
         kind: 'guarantee',
       });
     } else {
-      rows.push({ label: 'No finite guarantee', pulls: '—', sq: '—', kind: 'guarantee' });
+      rows.push({ label: 'No finite guarantee', pulls: '-', sq: '-', kind: 'guarantee' });
     }
     return rows;
   });
@@ -524,7 +524,7 @@
     if (!current) return;
     const r = resetToNewScope(current, { mintId: () => globalThis.crypto.randomUUID() });
     if (!r.ok) {
-      importNotices = [...importNotices, 'Could not reset the counters — please try again.'];
+      importNotices = [...importNotices, 'Could not reset the counters. Please try again.'];
       return;
     }
     hydrate(r.scenario);
@@ -561,8 +561,8 @@
       {/each}
       {#if transitionState === 'carried-exception'}
         <p>
-          Carried-exception continuation asserted by this link: {exceptionIdState} — exception not in this ruleset's registry; not modelled in v1.
-          Not verifiable from the link alone — counters are used as entered.
+          Carried-exception continuation asserted by this link: {exceptionIdState}. Exception not in this ruleset's registry; not modelled in v1.
+          Not verifiable from the link alone. Counters are used as entered.
         </p>
         <div class="chip-row">
           <button type="button" class="chip-btn" onclick={() => (importBannerDismissed = true)}>Keep as asserted</button>
@@ -619,7 +619,7 @@
         {/if}
         {#if Number.isFinite(customPct) && customPct > 1}
           <p class="field-hint">
-            Over 1% is unusual — probably a decimal slip.
+            Over 1% is unusual. Probably a decimal slip.
             <button type="button" class="chip-btn" onclick={() => (customRateStr = String(customPct / 10))}>Use {customPct / 10}%</button>
             <button type="button" class="chip-btn" onclick={() => (customRateStr = String(customPct / 100))}>Use {customPct / 100}%</button>
           </p>
@@ -724,7 +724,7 @@
         <Field
           label="Daily discounted pulls you still plan to use"
           id="planned-daily"
-          hint="Count each daily chance you have not used yet. A pull you already used is already in your pity count and its Paid SQ is spent. Usually there is one chance per day. On a JP lineup-change day there can be two on the same date: after midnight (0:00) and at 4:00 a.m. Count each one still left — for example, if you used the midnight one but not the 4:00 one, count 1 for that date."
+          hint="Count each daily chance you have not used yet. A pull you already used is already in your pity count and its Paid SQ is spent. Usually there is one chance per day. On a JP lineup-change day there can be two on the same date: after midnight (0:00) and at 4:00 a.m. Count each one still left. For example, if you used the midnight one but not the 4:00 one, count 1 for that date."
           error={fieldError('plannedDailyPulls-invalid')}
         >
           <input id="planned-daily" type="text" inputmode="numeric" bind:value={plannedDailyStr} aria-describedby={descFor('planned-daily', true, !!fieldError('plannedDailyPulls-invalid'))} aria-invalid={!!fieldError('plannedDailyPulls-invalid')} />
@@ -752,7 +752,7 @@
     <div class="panel-wide" id="odds">
       <Panel title="Odds">
         {#if computed.result && computed.result.additionalCopies === 0}
-          <p>You already own the copies you are tracking — no further pulls are needed for this target.</p>
+          <p>You already own the copies you are tracking. No further pulls are needed for this target.</p>
         {:else if computed.result}
           <Badge text={VALIDITY_CHIP} />
           {#if computed.result.scenario.rate.source === 'custom'}

@@ -5,7 +5,7 @@
    Tests assert >= 7:1 contrast for every token x surface pair rendered.
    Gold is accents/borders/large-bold only, never small body text.
    Fonts: Inter Variable (UI/numbers, tabular) + Playfair Display Variable
-   (wordmark/headings only), SIL Open Font License 1.1 — see docs/fonts.md. */
+   (wordmark/headings only), SIL Open Font License 1.1: see docs/fonts.md. */
 :root {
   --bg: #0c1526;
   --surface: #13203a;

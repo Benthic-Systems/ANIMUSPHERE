@@ -2,7 +2,7 @@ import type { Ruleset, Scenario } from './types';
 
 // Continuity-exception resolver (plan §5/§7). UI-action only: it has both
 // scenarios plus transient picker campaign selections. Campaign identity is an
-// explicit input — never read from prev/next (Scenario has no campaign field),
+// explicit input: never read from prev/next (Scenario has no campaign field),
 // never derived from lineupId/displayPeriodId, never inferred from component state.
 // Shipped v1 registries are empty, so in v1 this always rejects unknown exceptionIds;
 // it is exercised against synthetic fixture exceptions in tests.

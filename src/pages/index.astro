@@ -2,9 +2,9 @@
 import Calculator from '../components/Calculator.svelte';
 import '../styles/global.css';
 
-const title = 'ANIMUSPHERE — unofficial FGO summon odds calculator (fan tool)';
+const title = 'ANIMUSPHERE';
 const description =
-  'Unofficial fan tool: estimate pulls and Saint Quartz needed for featured SSR copies in Fate/Grand Order, including its guaranteed summon. Unofficial, non-commercial fan project.';
+  'Estimate pulls and Saint Quartz needed for featured SSR copies in Fate/Grand Order, including its guaranteed summon.';
 ---
 
 <!doctype html>
@@ -19,9 +19,8 @@ const description =
     <meta property="og:type" content="website" />
   </head>
   <body>
-    <header class="site-header" aria-label="ANIMUSPHERE — unofficial FGO summon odds calculator (fan tool)">
+    <header class="site-header">
       <h1 class="display">ANIMUSPHERE</h1>
-      <p>— unofficial FGO summon odds calculator (fan tool)</p>
     </header>
 
     <main class="site-main">
@@ -45,10 +44,9 @@ const description =
       </div>
       <noscript>
         <p>
-          ANIMUSPHERE is an unofficial FGO summon odds calculator (fan tool) and needs JavaScript
-          for its interactive calculator. No accounts or tracking are involved; your settings stay
-          in the page URL. Rates and guarantee rules are paraphrased summaries — verify them in
-          your in-game Summon Details, which differ by server, banner, and date.
+          This calculator needs JavaScript to run. It uses no accounts or tracking, and your
+          settings stay in the page URL. Rates and guarantee rules are paraphrased summaries.
+          Verify them in your in-game Summon Details, which differ by server, banner, and date.
         </p>
       </noscript>
       <Calculator client:only="svelte" />
@@ -56,19 +54,19 @@ const description =
 
     <footer class="site-footer">
       <p>
-        ANIMUSPHERE is an unofficial, non-commercial fan project, not affiliated with or endorsed
-        by TYPE-MOON, Aniplex, Lasengle, or the FGO Project. “Fate/Grand Order” and related names
-        belong to their respective owners and are used only to describe the subject of this
-        calculator. No game images, logos, music, or scenario text are used here; all design and
-        code are original. Rates and guarantee rules are paraphrased summaries — verify them in
-        your in-game Summon Details, which differ by server, banner, and date.
+        ANIMUSPHERE is an unofficial FGO summon odds calculator (fan tool), not affiliated with
+        or endorsed by TYPE-MOON, Aniplex, Lasengle, or the FGO Project. “Fate/Grand Order” and
+        related names belong to their respective owners and are used only to describe the subject
+        of this calculator. No game images, logos, music, or scenario text are used here; all
+        design and code are original. Rates and guarantee rules are paraphrased summaries.
+        Verify them in your in-game Summon Details, which differ by server, banner, and date.
       </p>
       <p>
         Privacy: This site itself uses no accounts, analytics, advertising, or tracking scripts,
         and loads no third-party fonts or scripts. It is hosted on GitHub Pages. GitHub states
         that a visitor’s IP address is logged and stored for security purposes, whether or not
-        you are signed in to GitHub. Your browser also sends the requested URL — including any
-        scenario parameters — to GitHub to load the page, so do not put private information in a
+        you are signed in to GitHub. Your browser also sends the requested URL, including any
+        scenario parameters, to GitHub to load the page, so do not put private information in a
         label: anyone with a shared link can see those parameters, and the URL may remain in your
         browser history. GitHub’s general privacy statement describes additional
         technical/website-usage data it may process for its services generally (such as request

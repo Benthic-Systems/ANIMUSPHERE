@@ -16,7 +16,8 @@ If they disagree, the plan wins and this file gets fixed in the same change.
 | `codec.ts` | URL grammar v1: query params, indexed scenarios (`?v=1&n=…&0.…`). Unknown future `v` ⇒ safe defaults + notice. Old parsers kept forever with golden links once shipped. |
 | `resolver.ts` | `resolveCarriedException(prev, next, {prevCampaignId, nextCampaignId}, exceptionId, getRuleset)` — UI-action only. Campaign is an explicit typed input, never persisted in `Scenario`. Imported prev (no picker selection) ⇒ reject. |
 | `seedValidation.ts` | Exact-key-whitelist + value-invariant seed tests; shipped v1 seeds assert empty exception registry. |
-| `result.ts` | `buildResult()` assembles `{scenario, ruleset, structural, quantiles, breakdowns, assumptionsApplied[]}` — qualifiers are generated here, never in UI. |
+| `result.ts` | `buildResult()` assembles `{scenario, ruleset, structural, quantiles, breakdowns, assumptionsApplied[]}`: qualifiers are generated here, never in UI. |
+| Page title policy | Plain `ANIMUSPHERE` in `<title>`/header/exports line 1. The unofficial-fan-tool qualifier appears once: the site footer (and the closing line of share text). No em dashes in user-visible copy (grep-tested). |
 | `copy.ts` | Pure frozen copy builders (11-pull caveat, custom-mode warning, scoped conversion sentence, validity chip, ticket-evidence sentence) interpolating ruleset values. |
 
 ## UI shell (`src/pages`, `src/components`, `src/styles`)

@@ -99,10 +99,11 @@ describe('copy builders', () => {
   it('share text carries title line 1 and guarantee row', () => {
     const r = buildResult(makeScenario(), RULESET_NA_2026_07_04);
     const text = buildShareText(r);
-    expect(text.split('\n')[0]).toBe('ANIMUSPHERE — unofficial FGO summon odds calculator (fan tool)');
+    expect(text.split('\n')[0]).toBe('ANIMUSPHERE');
     expect(text).toContain('Guarantee: by 330 pulls (900 SQ) (hard pity)');
-    expect(text).toContain('Expected average: 116 pulls — 318 SQ');
-    expect(text).toContain('90% ★ planning point — where many players aim: 287 pulls — 783 SQ');
+    expect(text).toContain('Expected average: 116 pulls - 318 SQ');
+    expect(text).toContain('90% ★ planning point, where many players aim: 287 pulls - 783 SQ');
+    expect(text.match(/unofficial FGO summon odds calculator/g)).toHaveLength(1); // once, at the end
     expect(r.guaranteeBreakdown?.sqSpent).toBe(900);
     expect(r.expectedBreakdown?.countedObtained).toBeGreaterThanOrEqual(116);
     expect(r.assumptionsApplied).toContain('bundle-pricing:canonical');
