@@ -28,7 +28,9 @@ Licensed under the MIT License (see `LICENSE`). That covers this project's origi
 code, copy, and design only; it grants no rights in Fate/Grand Order or related marks,
 which belong to their owners. See `docs/ANIMUSPHERE-plan-v7.md` and `docs/contracts.md`.
 
-## Local development
+<a name="local-development"></a>
+
+## Getting started
 
 ```sh
 npm ci
@@ -75,6 +77,12 @@ Add an engine: registry entry → codec fields → panel fields → tests → mi
 Add a scenario field: schema → validator → codec → panel → tests → migration fixture.
 Add a continuity exception (post-v1): enumerate `lineupIds` + count-asserted seed tests →
 ruleset data only; resolver already handles it (see ADR 0002).
+
+## Documentation
+
+- [Project documentation](docs/)
+- [File map](#file-map)
+- [License](LICENSE)
 
 ## Privacy
 
