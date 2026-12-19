@@ -10,11 +10,11 @@ If they disagree, the plan wins and this file gets fixed in the same change.
 |---|---|
 | `types.ts` | Scenario + Ruleset schema v1. `additionalCopies` is derived, never stored. |
 | `rulesets.ts` | Versioned ruleset data only. Literal pinned `sourceUrls`. `continuityExceptions: []` in every v1 ruleset (Option B). |
-| `validate.ts` | `validateScenario(input, ruleset)` — one pure function gating UI entry and URL import. Input never mutated; canonicalisations always carry a notice. Unknown exception (v1) ⇒ asserted-import path, never "verified". |
+| `validate.ts` | `validateScenario(input, ruleset)`. One pure function checks UI entry and URL import. Input never mutated; canonicalisations always carry a notice. Unknown exception (v1) ⇒ asserted-import path, never "verified". |
 | `engine.ts` | DP kernel + structural certainty. Certainty is derived from mode/ruleset state, never float-CDF equality. `quantile(1)` returns `certainAt` or `null`. Oversize work trips `WorkBudgetError`. |
 | `solvers.ts` | Shared `counted(t,e,d)`; forward (max counted) and inverse (min SQ ≥ R) with frozen tie-breaks. No clock/`Date` anywhere. |
 | `codec.ts` | URL grammar v1: query params, indexed scenarios (`?v=1&n=…&0.…`). Unknown future `v` ⇒ safe defaults + notice. Old parsers kept forever with golden links once shipped. |
-| `resolver.ts` | `resolveCarriedException(prev, next, {prevCampaignId, nextCampaignId}, exceptionId, getRuleset)` — UI-action only. Campaign is an explicit typed input, never persisted in `Scenario`. Imported prev (no picker selection) ⇒ reject. |
+| `resolver.ts` | `resolveCarriedException(prev, next, {prevCampaignId, nextCampaignId}, exceptionId, getRuleset)`. Use only for UI actions. Campaign is an explicit typed input, never persisted in `Scenario`. Imported prev (no picker selection) ⇒ reject. |
 | `seedValidation.ts` | Exact-key-whitelist + value-invariant seed tests; shipped v1 seeds assert empty exception registry. |
 | `result.ts` | `buildResult()` assembles `{scenario, ruleset, structural, quantiles, cdfSeries, breakdowns, assumptionsApplied[]}` (one `evaluate()` run feeds table and chart alike): qualifiers are generated here, never in UI. |
 | Page title policy | Plain `ANIMUSPHERE` in `<title>`/header/exports line 1. The unofficial-fan-tool qualifier appears once: the site footer (and the closing line of share text). No em dashes in user-visible copy (grep-tested). |
@@ -38,7 +38,7 @@ If they disagree, the plan wins and this file gets fixed in the same change.
   single sync owner (the only other write is the Start-fresh clear), UI state
   otherwise lives there, and all calculation,
   validation, copy, and result assembly is delegated to pure `lib/` builders
-  (`buildResult`, copy builders) — components must not hand-compute results. No
+  (`buildResult`, copy builders). Components must not calculate results themselves. No
   Astro-passed props, no duplicated static calculator markup.
 - Fallback skeleton + `<noscript>` are static Astro-shell markup **outside** the island,
   removed on mount. A never-mounted client-only component cannot render its own fallback.
@@ -75,13 +75,13 @@ none of them):
 
 - **Phase 1 (core launch UI landed):** hero percentile table, all wallet/pity/rate inputs,
   forward strip + wallet readout, assumptions layering, copy-as-text sharing with the
-  travelling title line — implemented in `Calculator.svelte` over `buildResult()`/copy
+  travelling title line. `Calculator.svelte` implements it using `buildResult()`/copy
   builders. Self-hosted fonts done (`docs/fonts.md`). 320px layout manually verified
   against the real table on 2026-12-16 at commit `17c4547` (evidence retained:
   `evidence/ui/phase1-desktop-fullpage.jpg` SHA-256 `CA98E2C7…DF9CA`,
-  `evidence/ui/phase1-320-squeezed.jpg` SHA-256 `1CD518DE…EBF42` — the 320px shot forced
-  body width to 320px in the preview tab, table labels wrap with no horizontal overflow);
-  an *automated* visual-regression harness (Playwright) remains a Phase 1 follow-up gate
+  `evidence/ui/phase1-320-squeezed.jpg` SHA-256 `1CD518DE…EBF42`). The 320px shot forced
+  body width to 320px in the preview tab. Table labels wrap with no horizontal overflow.
+  An *automated* visual-regression harness (Playwright) remains a Phase 1 follow-up gate
   before it can be called CI evidence. Component tests (URL hydrate, clipboard, debounce)
   are likewise pending as a named gate. Sticky headline bar and 200%-zoom/landscape
   testing remain deferred enhancers (plan §6).
@@ -100,12 +100,12 @@ none of them):
   creation goes through `resetToNewScope` and never carries counters), one aligned
   stacked-delta table on mobile and desktop, mutually-exclusive labelling, and the
   two-series chart. A valid second scenario in a shared link promotes to editable
-  Plan B; plans beyond the shown two stay preserved in the link (disclosed, and
-  dropped only when the user explicitly stops comparing, or — when an invalid
-  second plan makes their index unrepresentable — disclosed on load and dropped
-  on first write). Verified by unit tests
+  Plan B. The link keeps plans beyond the two shown. The app drops them only
+  when the user stops comparing or when an invalid second plan makes their
+  index unrepresentable. In that case, the app explains the issue on load
+  and drops them on the first write. Verification includes unit tests
   (compare anchors, manual-mode and guarantee-kind matrix, diff summary) and manual
-  browser checks (enable/edit/reload/toggle-off, forced-320px table); the automated
+  browser checks (enable/edit/reload/toggle-off, forced-320px table). The automated
   Playwright smoke (shared-link load -> compare -> chart) remains a named follow-up
   gate, same as the Phase 1/2 harness gates above. Post-audit fixes (Phase 3 swarm
   re-audit + design review): `errorText` map-index bug, index-shift and copy-link
