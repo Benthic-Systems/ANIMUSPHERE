@@ -1,6 +1,6 @@
 # ANIMUSPHERE — Audited Plan v7
 
-> Status: v7 adopted 2026-12-15. Supersedes v6. Incorporates (a) the original planning swarm, (b) the adversarial audit swarm, (c) external ChatGPT audit round 1 + 5-agent verification, (d) external ChatGPT audit round 2 + 3-agent verification, (e) external ChatGPT audit round 3 + 3-agent verification, (f) external ChatGPT audit round 4 + 3-agent verification, and (g) external ChatGPT audit round 5 + 3-agent verification. Where verifiers disagreed, the resolution is noted inline.
+> Status: v7 adopted 2026-12-15. Supersedes v6. Incorporates the original planning review, an adversarial review, and five external review rounds with claim-by-claim verification. Where reviews disagreed, the resolution is noted inline.
 > Companion files on Desktop: `fgo-weekend-project-ideas.md`, `ANIMUSPHERE-plan-v2.md`, `ANIMUSPHERE-plan-v3.md`, `ANIMUSPHERE-plan-v4.md`, `ANIMUSPHERE-plan-v5.md`, `ANIMUSPHERE-plan-v6.md` (audit trail).
 
 ---
@@ -11,7 +11,7 @@
 - **Site title (travels everywhere — header, `<title>`, `og:title`/meta, README, line 1 of exports):** `ANIMUSPHERE — unofficial FGO summon odds calculator (fan tool)`
 - **What it is:** a static website calculating FGO summon odds — summons (and Saint Quartz) needed for additional copies of a featured SSR at various confidence levels, modelling the 330-summons Guaranteed Summon (pity), including the player's current counter mid-banner.
 - **What it is not:** banner calendar, savings tracker, servant database, pull simulator, multi-target wishlist planner. No maintained external datasets.
-- **Maintainer:** solo developer, not a website person, building with AI agents; look/design is the stated top priority; escaping a stressful emulator project, so the work must stay enjoyable. **Expansion over time is explicitly welcome** — governing principle is *expandable without rewrites* via frozen contracts, not minimal surface.
+- **Maintainer:** solo developer, not a website person; look/design is the stated top priority; escaping a stressful emulator project, so the work must stay enjoyable. **Expansion over time is explicitly welcome** — governing principle is *expandable without rewrites* via frozen contracts, not minimal surface.
 - **Hard constraints:** no backend, no accounts, no database, no analytics/tracking scripts added by the site, no scraped datasets, no game assets (images/logos/music/scenario text). Text rates/facts paraphrased in original words + original code/CSS/SVG. Non-commercial fan tool (§11).
 
 ### Name availability (checked 2026-12-15; indicative only, never publish as clearance)
@@ -363,7 +363,7 @@ Results carry `{scenario, ruleset, guarantee fields (§4 taxonomy), breakdown, a
 - **Compute:** synchronous DP behind a debounce/rAF scheduler seam (worst case ~5M simple ops, tens of ms); Worker only on a measured trigger (~100ms p95 mid-range Android with multi-scenario × SR state space).
 - **Tests:** Vitest with explicit `vitest.config.ts` (no `site`/`base` coupling) + `astro check` + `svelte-check` + `tsc`, all gated in CI before deploy (`astro build` alone typechecks nothing). Layered suite: hand-worked examples, naive brute-force oracle for toy configs, property tests (monotonicity, mass conservation incl. sink semantics, cap/snapping invariants, structural-certainty matrix over p∈{0,0.008,1} × k∈{0,1,2,5} × once-used/unused × c0=T−1, saturation fixtures asserting `certainAt` ≠ float-saturation N, codec round-trips + migration fixtures, permanently-kept toy second ruleset proving the kernel isn't solo-fused, scope-relabelling invariance of `evaluate()`), golden scenarios per ruleset (regenerable only after seeded MC cross-check + eyeball diff — never `-u` to silence CI), transition fixtures on synthetic exceptions (JP-style pity+bonus carry with daily reset, EN story-gate-style all-three carry intraday with daily still resetting 21:00 — mechanism fixtures only, shipped v1 registries are empty per §5/§13; resolver accept/reject matrix incl. same-campaign+same-listed-lineup accept, different-campaigns reject, different-lineupId reject under `requireSameLineupId`, lineup absent from a non-empty `lineupIds` list reject, equal-valid-campaign-not-in-this-exception reject, prev/next campaign null/empty/both-null reject, unknown exceptionId or `next.rulesetId !== prev.rulesetId` reject, synthetic non-empty `fromDisplayPeriodIds`/`toDisplayPeriodIds` rejects, story-gate changed-displayPeriod reject, `requireSameLineupId=false` membership-only semantics, `lineupIds: []` wildcard semantics; imported carried URL stays asserted and is never upgraded to verified; default rotation: all scopes new; day rollover alone: only daily key changes; badge reset preserves `kind` for both kinds; `reset-new-scope` later snapshot with accrued counters stays valid), ruleset-seed validation tests (exact-key whitelist on every seeded Ruleset/exception/applicability object — unknown keys such as `from`/`to` reject; required keys incl. `fromDisplayPeriodIds`/`toDisplayPeriodIds` present; a deliberately corrupted seed using `from`/`to` must fail; shipped v1 seeds assert `continuityExceptions.length === 0`), component tests phased in with dynamic UI (add/remove/duplicate/focus, URL↔store sync), 320px viewport visual-regression with long labels and large pull/SQ values (do not assume the 3-column table fits — prove it), one Playwright smoke (shared-link load → compare → chart renders) once comparison lands. Monte Carlo stays dev-only/seeded/manual with an independent action-level simulator, asserting CDF agreement on a fixed grid (329/330, c0=329, p∈{0,1}) at tolerance max(0.5pp, 4·SE) on CDF values — never quantile equality.
 - **Deps/ops:** exact-pinned direct deps + committed lockfile; `.nvmrc` = LTS *major* mirrored in `engines`; monthly Dependabot **grouped lockstep** PR (astro/vite/vitest/svelte/checkers + `github-actions` ecosystem); **all GitHub Actions `uses:` SHA-pinned** with `# vX.Y.Z` comments (Dependabot refreshes the comment; pin only release-tagged commits; review grouped Dependabot PRs to confirm each `uses:` stays SHA-pinned — not rewound to a mutable tag — with its `# vX.Y.Z` comment updated to match the new SHA); deploy via `withastro/action` + `deploy-pages` gated on tests/checks in one workflow, least-privilege permissions; no per-deploy `dist/` release asset (a failed build/upload or a failed/cancelled deploy-pages deployment leaves the last successful Pages deployment serving; recovery is revert/redeploy from a tagged commit + lockfile per §10 — attaching `dist/` to manually cut tagged releases only is the cheap long-neglect hedge, with the built-in Pages artifact covering same-day re-deploy; any *change* still needs a working build, which batched upgrades keep alive; never patch minified output). Public repo (free Pages), no secrets ever. README: one-time Settings→Pages→GitHub Actions step, local dev commands (`npm ci`/`dev`/`test`/`build`, never edit `dist/`), file/contract map, extension checklists ("add an engine/scenario field": registry → codec schema → panel → tests → migration fixture), neglect-recovery playbook.
-- **Docs:** `docs/contracts.md` (engine interface, URL grammar + compatibility policy, Svelte idiom subset, upgrade grouping) + short ADRs (kernel/ruleset/schema/UI decisions) + `docs/competitors.md` evidence index (§8). Cheap insurance for future maintainers and AI agents.
+- **Docs:** `docs/contracts.md` (engine interface, URL grammar + compatibility policy, Svelte idiom subset, upgrade grouping) + short ADRs (kernel/ruleset/schema/UI decisions) + `docs/competitors.md` evidence index (§8). Cheap insurance for future maintainers.
 
 ---
 
@@ -430,7 +430,7 @@ Practical fan-project hygiene, not legal advice or clearance. The FGO derivative
 
 ## 12. External-audit dispositions
 
-**Round 1 (ChatGPT audit of v2, verified claim-by-claim):**
+**Round 1 (external review of v2, verified claim-by-claim):**
 
 | Finding | Disposition in v3/v4 |
 |---|---|
@@ -449,7 +449,7 @@ Practical fan-project hygiene, not legal advice or clearance. The FGO derivative
 | Muted contrast | Verified passing (8.56:1 / 7.60:1); kept as CI assertions. |
 | Anchors/DP/architecture/SR gate | Independently verified correct; unchanged. |
 
-**Round 2 (ChatGPT audit of v3, verified claim-by-claim):**
+**Round 2 (external review of v3, verified claim-by-claim):**
 
 | Finding | Disposition in v4 |
 |---|---|
@@ -463,7 +463,7 @@ Practical fan-project hygiene, not legal advice or clearance. The FGO derivative
 | Schema invariants list | Accepted with exact rule text; plus additions (scope-ID format/constraint, `pityDone` vs threshold=null, `currentNP ≤ targetNP`, rate/custom-opt-in coherence, unknown-rulesetId rejection, kind↔transition coherence, wallet/budget/policy validation) (§5). Explicitly rejected: cross-scenario scope-ID novelty enforcement (no predecessor reference exists; ownership is the UI transition action). |
 | Anchors/cost vectors recheck | Verified correct again; no new anchor error. |
 
-**Round 3 (ChatGPT audit of v3, verified claim-by-claim):**
+**Round 3 (external review of v3, verified claim-by-claim):**
 
 | Finding | Disposition in v5 |
 |---|---|
@@ -473,10 +473,10 @@ Practical fan-project hygiene, not legal advice or clearance. The FGO derivative
 | MEDIUM: validator omits bonusProgress/manualPulls (and optIn typing) | **Accepted.** Safe-int rules + malformed-URL fixtures (§5). `paidSq≤sq`, horizon/planned ints, scope-ID format, unknown rulesetId were already explicit in v4. |
 | MEDIUM: EN effective timestamp source pin | **Accepted procedurally.** Timestamp itself pinned/official (campaign page verbatim 2026-07-04 18:00 PDT; JP 2024-08-04 18:00 JST) — literal `sourceUrls` seeds added (§2, §5). |
 | MEDIUM: competitor details need browser evidence | **Accepted in tiered form.** All five gaps closed at source level 2026-12-15 (Pocket FAQ body in HTML; GachaData cap 7/pity 329/ceilings in JS; FGOTier SR option labels; Shipfu JS constants; fgosavings verbatim from `/probability`). `status`/`method`/`snapshot` record fields added; GachaData visuals + Pocket absences remain snapshot-gated for public copy (§8). |
-| LOW: daily fixtures sparse; guaranteeUsed+pityDone canonical state; coin/USO source URLs | **Accepted.** F1–F5T/F5F daily fixtures added (ChatGPT's tickets+dailies row corrected: advance branch forward=360/inverse-at-330=0 SQ). `guaranteeUsed=true` ⇒ pityDone canonical 0 + notice. Coin/USO copy corrected to Saint Quartz Summon-acquired counting + Present Box, with official JP/EN source URLs (§2, §4). |
+| LOW: daily fixtures sparse; guaranteeUsed+pityDone canonical state; coin/USO source URLs | **Accepted.** F1–F5T/F5F daily fixtures added (the review's tickets+dailies row corrected: advance branch forward=360/inverse-at-330=0 SQ). `guaranteeUsed=true` ⇒ pityDone canonical 0 + notice. Coin/USO copy corrected to Saint Quartz Summon-acquired counting + Present Box, with official JP/EN source URLs (§2, §4). |
 | Anchors/cost vectors (all seven listed) | Verified correct again; no arithmetic defect. |
 
-**Round 4 (ChatGPT audit of v5, verified claim-by-claim):**
+**Round 4 (external review of v5, verified claim-by-claim):**
 
 | Finding | Disposition in v6 |
 |---|---|
@@ -493,18 +493,18 @@ Practical fan-project hygiene, not legal advice or clearance. The FGO derivative
 | `<noscript>` inside client-only island (§7 note) | **Partially accepted.** Underspecification, not error: skeleton + `<noscript>` now specified as static Astro-shell siblings outside the island, removed on mount; Dependabot SHA-preservation review sentence added (§7). |
 | Anchors / cost vectors / §4 matrix / §11 legal posture | Independently recomputed/rechecked against official sources — all correct; no defect. |
 
-**Round 5 (ChatGPT audit of v6, verified claim-by-claim):**
+**Round 5 (external review of v6, verified claim-by-claim):**
 
 | Finding | Disposition in v7 |
 |---|---|
 | HIGH: resolver lacks campaign identity input | **Accepted.** `Scenario` has no campaign field and the documented signature carried no campaign channel. Fixed with an explicit typed resolver context `{prevCampaignId, nextCampaignId}` (transient picker state, never persisted; null incl. both-null and imported-prev ⇒ reject; exception looked up in `prev.rulesetId`'s ruleset, `next.rulesetId` must match). Persisting campaignId (forgeable, launders asserted imports) and deriving it from lineupId/displayPeriodId (no uniqueness invariant; changes on JP repeats) both rejected. Regression matrix expanded (§7) (§5). |
 | MEDIUM: seed examples use `from`/`to` not schema keys | **Accepted.** Schema keys `fromDisplayPeriodIds`/`toDisplayPeriodIds` everywhere (seed shorthand removed under the empty-registry outcome; discipline lands on synthetic fixtures + future activations); exact-key-whitelist seed tests reject unknown keys incl. a deliberately corrupted `from`/`to` seed (§5, §7). |
-| MEDIUM: §13 conflicts on empty vs seeded registry | **Accepted; resolved as Option B (registry-wide empty in v1).** The conflict was real. ChatGPT's "enumerate 184 now, fail the build" prescription disputed for v1: fetched JP schedule = 184 named pages ×4 repeats (image schedule; text on 8 subpages), so enumeration means a 184-entry picker catalogue contradicting §1 (no servant database/datasets); all three campaigns ended before launch and EN LB6/LB7 already recur the story-gate clause, staling an LB4/LB5 seed. `evaluate()` ignores identity fields, so no core accuracy is lost; resolver is implemented + synthetic-fixture tested, activation remains data-only later (§5, §7, §9, §13, §14). Validator gains an unknown-exception asserted-import path; badge gains an exception-absent fallback. |
+| MEDIUM: §13 conflicts on empty vs seeded registry | **Accepted; resolved as Option B (registry-wide empty in v1).** The conflict was real. the review's "enumerate 184 now, fail the build" prescription disputed for v1: fetched JP schedule = 184 named pages ×4 repeats (image schedule; text on 8 subpages), so enumeration means a 184-entry picker catalogue contradicting §1 (no servant database/datasets); all three campaigns ended before launch and EN LB6/LB7 already recur the story-gate clause, staling an LB4/LB5 seed. `evaluate()` ignores identity fields, so no core accuracy is lost; resolver is implemented + synthetic-fixture tested, activation remains data-only later (§5, §7, §9, §13, §14). Validator gains an unknown-exception asserted-import path; badge gains an exception-absent fallback. |
 | MEDIUM: planned-daily helper vs JP two-window rule | **Accepted.** Snapshot after the 00:00 fragment but before 04:00 has 1 opportunity left that date; singular "today iff unused / start from tomorrow" undercounted it. Harmonized to remaining-opportunities language (2/1/0 by fragment+04:00 use) in §5 field comments, §6 helpers, §3/§13 shorthand (§3, §5, §6). |
 | UX: "just got the rate-up SSR → 0" conflates pity reset with recording a hit | **Accepted as refinement.** §6 quick actions split: "Reset pity to 0" is pityDone-only (never labelled as recording a hit); recording is separate (v1: explicit `currentNP` update; future legacy "Record target copy" atomically increments currentNP, zeroes pityDone, sets guaranteeUsed iff once-per-lineup). No legacy bundle in v1 (§6). |
 | Architecture note: per-deploy `dist/` release asset is unnecessary machinery | **Accepted (MODIFY).** Failed build/upload/deploy leaves the last successful Pages deployment serving; per-deploy releases would force `contents: write` + another maintained action. Dropped; recovery stays tagged-commit + lockfile (§10), `dist/` may attach to manually cut tagged releases only (§7). |
 | Competitor rendered-view caveats; legal/privacy summary | Re-confirmed live/source — no plan overclaim and no edit (audit's fgosavings non-retrieval was its own pass limitation; verbatim text re-retrieved; FGOTier static-HTML options confirmed). §8 tiering + publication gate already correct. |
-| Anchors / cost vectors incl. F5T R=360 / §4 matrix / game rules | Independently recomputed and rechecked against official sources — all correct; no defect. ChatGPT's "do not re-audit probability/solvers absent a concrete mismatch" noted. |
+| Anchors / cost vectors incl. F5T R=360 / §4 matrix / game rules | Independently recomputed and rechecked against official sources — all correct; no defect. the review's "do not re-audit probability/solvers absent a concrete mismatch" noted. |
 
 ---
 
